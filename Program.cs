@@ -6,8 +6,6 @@ using Npgsql;
 using NpgsqlTypes;
 using System.Data;
 using System.Text.Json;
-using System.Collections.Generic;
-using static System.Net.Mime.MediaTypeNames;
 using System.Text.RegularExpressions;
 
 namespace SqlAgentManager;
@@ -28,180 +26,94 @@ internal static class Program
             string sourceConnectionString = GetRequiredSetting(settings, "ConnectionStrings:Source");
             string destinationConnectionString = GetRequiredSetting(settings, "ConnectionStrings:Destination");
             int batchSize = GetBatchSize(settings);
-
-            //load the source and destination queries in a list.
-            string completeSourceQuery = ReadQuery("source.sql");
-            string completeDestQuery = ReadQuery("dest.sql");
-
-            //Here I need to validate the IsProcedure true or not.
+            int totalPairs = int.Parse(GetRequiredSetting(settings, "totalPairs"));
             bool isProcedure = GetBooleanSetting(settings, "IsProcedure");
+
+            string completeSourceText = ReadQuery("source.sql");
+            string completeDestText = ReadQuery("dest.sql");
+
+            string[] sourceItems = SplitAndTrim(completeSourceText);
+            string[] destItems = SplitAndTrim(completeDestText);
+
+            ValidatePairs(sourceItems, destItems, totalPairs);
+
             if (!isProcedure)
             {
-                string[] listSourceQueries = SplitAndTrim(completeSourceQuery);
-                string[] listDestQueries = SplitAndTrim(completeDestQuery);
-
-
-                Console.WriteLine($"The Source Queries : {listSourceQueries}");
-                Console.WriteLine($"The Destination Queries : {listDestQueries}");
-
-                //Check the count of queries on both files and throw exception to stop the copying.
-                if (listSourceQueries.Length != listDestQueries.Length)
-                {
-                    throw new InvalidOperationException($"The Source and Destination Queries Count Mismatched!");
-                }
-                else
-                {
-                    Console.WriteLine("--Source and destination Count Matched Successfully.");
-                    Logger.Info("Source and destination count Matched Successfully.");
-                }
-
-                //get total pairs
-                int totalPairs = int.Parse(GetRequiredSetting(settings, "totalPairs"));
-                if (listSourceQueries.Length != totalPairs)
-                {
-                    Console.WriteLine($"-- The Source SQL File doesn't have {totalPairs} Queries..!");
-                    Logger.Info($"-- The Source SQL File doesn't have {totalPairs} Queries..!");
-                    throw new InvalidOperationException($"-- The Source SQL File doesn't have {totalPairs} Queries..!");
-
-                }
-                else if (listDestQueries.Length != totalPairs)
-                {
-                    Console.WriteLine($"-- The Destination SQL File doesn't have {totalPairs} Queries..!");
-                    Logger.Info($"-- The Destination SQL File doesn't have {totalPairs} Queries..!");
-                    throw new InvalidOperationException($"-- The Source SQL File doesn't have {totalPairs} Queries..!");
-                }
-                else
-                {
-                    Console.WriteLine($"Total Query Pairs Found : {totalPairs}");
-                    Logger.Info($"Total Query Pairs Found : {totalPairs}");
-                }
-
-                //Perform copying on each pair
                 for (int i = 0; i < totalPairs; i++)
                 {
-                    Console.WriteLine($"-- Starting the Operation on Pair {i + 1}");
-                    Logger.Info($"Starting the Operation on Pair {i + 1}");
-                    string sourceQuery = listSourceQueries[i];
-                    string destQuery = listDestQueries[i];
-                    CopyBatches(sourceConnectionString, destinationConnectionString, batchSize, sourceQuery, destQuery);
-                    Console.WriteLine($"-- Successfully copied the data Pair {i + 1}");
-                    Logger.Info($"Successfully copied the data Pair {i + 1}");
+                    Console.WriteLine($"-- Starting Query Operation on Pair {i + 1}");
+                    Logger.Info($"Starting Query Operation on Pair {i + 1}");
+
+                    CopyBatches(sourceConnectionString, destinationConnectionString, batchSize, sourceItems[i], destItems[i]);
+
+                    Console.WriteLine($"-- Successfully copied data for Pair {i + 1}");
+                    Logger.Info($"Successfully copied data for Pair {i + 1}");
                 }
             }
             else
             {
-                Console.WriteLine("--Entered the Procedure Block..!");
+                Console.WriteLine("-- Entered the Procedure Block..!");
                 Logger.Info("Entered the Procedure Block.");
-                string completeSourceProcedure = ReadQuery("source.sql");
-                string completeDestProcedure = ReadQuery("dest.sql");
 
-                string[] listSourceProcedures = SplitAndTrim(completeSourceProcedure);
-                string[] listDestProcedures = SplitAndTrim(completeDestProcedure);
-
-                int totalPairs = int.Parse(GetRequiredSetting(settings, "totalPairs"));
-                if (listSourceProcedures.Length != totalPairs)
-                {
-                    Console.WriteLine($"-- The Source SQL File doesn't have {totalPairs} Queries..!");
-                    Logger.Info($"-- The Source SQL File doesn't have {totalPairs} Queries..!");
-                    throw new InvalidOperationException($"-- The Source SQL File doesn't have {totalPairs} Queries..!");
-
-                }
-                else if (listDestProcedures.Length != totalPairs)
-                {
-                    Console.WriteLine($"-- The Destination SQL File doesn't have {totalPairs} Queries..!");
-                    Logger.Info($"-- The Destination SQL File doesn't have {totalPairs} Queries..!");
-                    throw new InvalidOperationException($"-- The Source SQL File doesn't have {totalPairs} Queries..!");
-                }
-                else
-                {
-                    Console.WriteLine($"Total Procedure Pairs Found : {totalPairs}");
-                    Logger.Info($"Total Procedure Pairs Found : {totalPairs}");
-                }
-
-                Console.WriteLine("These are the Source Procedures : ");
-                foreach(string procedure in listSourceProcedures)
-                {
-                    Console.WriteLine($"-- {procedure}");
-                }
-                Console.WriteLine("These are the Destination Procedures : ");
-                foreach (string procedure in listDestProcedures)
-                {
-                    Console.WriteLine($"-- {procedure}");
-                }
-
-                //Perform copying on each pair
                 for (int i = 0; i < totalPairs; i++)
                 {
-                    Console.WriteLine($"-- Starting the Operation on Pair {i + 1}");
-                    Logger.Info($"Starting the Operation on Pair {i + 1}");
-                    string sourceProcedure = listSourceProcedures[i];
-                    string destProcedure = listDestProcedures[i];
-                    //DataTable resultTable = ExecuteStoredProcedure(sourceConnectionString, sourceProcedure);
-                    Console.WriteLine($"-- Successfully copied the data Pair {i + 1}");
-                    Logger.Info($"Successfully copied the data Pair {i + 1}");
+                    string sourceProcedure = sourceItems[i];
+                    string destProcedure = destItems[i];
+
+                    Console.WriteLine($"-- Starting Procedure Operation on Pair {i + 1}: {sourceProcedure} -> {destProcedure}");
+                    Logger.Info($"Starting Procedure Operation on Pair {i + 1}: {sourceProcedure} -> {destProcedure}");
+
                     string jsonResult = ExecuteStoredProcedureAsJson(sourceConnectionString, sourceProcedure);
-                    InsertJsonIntoPostgresProcedure(destinationConnectionString, "public.usp_insert_agent_interactions_archive", jsonResult);
-                    Console.WriteLine($"-- Successfully Inserted the data Pair {i + 1}");
-                    Logger.Info($"Successfully Inserted the data Pair {i + 1}");
+                    Console.WriteLine(jsonResult);
+                    int processedCount = InsertJsonIntoPostgresProcedure(destinationConnectionString, destProcedure, jsonResult);
+
+                    Console.WriteLine($"-- Successfully processed {processedCount} records for Pair {i + 1}");
+                    Logger.Info($"Successfully processed {processedCount} records for Pair {i + 1}");
                 }
             }
 
-
-            //Logger.Info($"Starting batch copy with a batch size of {batchSize}.");
-            //CopyBatches(sourceConnectionString, destinationConnectionString, batchSize);
-            //Logger.Info("Batch copy completed successfully.");
-            //Console.WriteLine("[Completed]: All available source rows were copied.");
+            Console.WriteLine("[Completed]: All operations finished successfully.");
+            Logger.Info("All operations finished successfully.");
         }
         catch (Exception ex)
         {
             Console.WriteLine($"[Error]: {ex.Message}");
-            Logger.Error("Batch copy failed.", ex);
+            Logger.Error("Operation failed.", ex);
             Environment.ExitCode = 1;
         }
     }
 
-    public static DataTable ExecuteStoredProcedure(string connectionString, string spName)
+    private static void ValidatePairs(string[] sourceItems, string[] destItems, int totalPairs)
     {
-        if (string.IsNullOrWhiteSpace(connectionString))
-        {
-            throw new ArgumentException("Connection string cannot be null or empty.", nameof(connectionString));
-        }
+        if (sourceItems.Length != destItems.Length)
+            throw new InvalidOperationException("The Source and Destination counts mismatched!");
 
-        if (string.IsNullOrWhiteSpace(spName))
-        {
-            throw new ArgumentException("Stored procedure name cannot be null or empty.", nameof(spName));
-        }
+        if (sourceItems.Length != totalPairs)
+            throw new InvalidOperationException($"The Source SQL file has {sourceItems.Length} items, expected {totalPairs}.");
 
-        DataTable resultTable = new DataTable();
+        if (destItems.Length != totalPairs)
+            throw new InvalidOperationException($"The Destination SQL file has {destItems.Length} items, expected {totalPairs}.");
 
-        using SqlConnection connection = new SqlConnection(connectionString);
-        using SqlCommand command = new SqlCommand(spName, connection);
-        command.CommandType = CommandType.StoredProcedure;
-
-        connection.Open();
-        using SqlDataReader reader = command.ExecuteReader();
-
-        // Loads schema (column names/types) and all rows automatically
-        resultTable.Load(reader);
-
-        return resultTable;
+        Console.WriteLine($"Total Pairs Validated: {totalPairs}");
+        Logger.Info($"Total Pairs Validated: {totalPairs}");
     }
-
 
     public static string ExecuteStoredProcedureAsJson(string connectionString, string spName)
     {
         var rows = new List<Dictionary<string, object?>>();
 
-        using SqlConnection connection = new SqlConnection(connectionString);
-        using SqlCommand command = new SqlCommand(spName, connection);
-        command.CommandType = CommandType.StoredProcedure;
+        using var connection = new SqlConnection(connectionString);
+        using var command = new SqlCommand(spName, connection)
+        {
+            CommandType = CommandType.StoredProcedure
+        };
 
         connection.Open();
         using SqlDataReader reader = command.ExecuteReader();
 
         while (reader.Read())
         {
-            var row = new Dictionary<string, object?>();
+            var row = new Dictionary<string, object?>(reader.FieldCount);
             for (int i = 0; i < reader.FieldCount; i++)
             {
                 row[reader.GetName(i)] = reader.IsDBNull(i) ? null : reader.GetValue(i);
@@ -209,7 +121,7 @@ internal static class Program
             rows.Add(row);
         }
 
-        return JsonSerializer.Serialize(rows, new JsonSerializerOptions { WriteIndented = true });
+        return JsonSerializer.Serialize(rows);
     }
 
     public static int InsertJsonIntoPostgresProcedure(
@@ -227,84 +139,45 @@ internal static class Program
             return 0;
 
         using JsonDocument doc = JsonDocument.Parse(jsonData);
+        if (doc.RootElement.ValueKind != JsonValueKind.Array)
+            throw new ArgumentException("JSON root must be an array.", nameof(jsonData));
 
-        if (doc.RootElement.ValueKind != JsonValueKind.Array || doc.RootElement.GetArrayLength() == 0)
+        int rowCount = doc.RootElement.GetArrayLength();
+        if (rowCount == 0)
             return 0;
 
         using var connection = new NpgsqlConnection(connectionString);
         connection.Open();
 
         using var transaction = connection.BeginTransaction();
-
         try
         {
-            int insertedCount = 0;
+            string sql = $"CALL {procedureName}($1);";
 
-            foreach (JsonElement row in doc.RootElement.EnumerateArray())
+            using var command = new NpgsqlCommand(sql, connection, transaction);
+            command.Parameters.Add(new NpgsqlParameter
             {
-                if (row.ValueKind != JsonValueKind.Object)
-                    continue;
+                Value = jsonData,
+                NpgsqlDbType = NpgsqlDbType.Jsonb
+            });
 
-                var values = new List<object>();
-                var placeholders = new List<string>();
-                int index = 1;
-
-                foreach (JsonProperty prop in row.EnumerateObject())
-                {
-                    placeholders.Add($"${index++}");
-                    values.Add(ConvertJsonElement(prop.Value));
-                }
-
-                if (values.Count == 0)
-                    continue;
-
-                string sql = $"CALL {procedureName}({string.Join(", ", placeholders)});";
-
-                using var command = new NpgsqlCommand(sql, connection, transaction);
-                for (int i = 0; i < values.Count; i++)
-                {
-                    command.Parameters.AddWithValue(values[i]);
-                }
-
-                command.ExecuteNonQuery();
-                insertedCount++;
-            }
+            command.ExecuteNonQuery();
 
             transaction.Commit();
-            return insertedCount;
+            return rowCount;
         }
         catch
         {
             transaction.Rollback();
             throw;
         }
-
-        static object ConvertJsonElement(JsonElement element)
-        {
-            return element.ValueKind switch
-            {
-                JsonValueKind.Null or JsonValueKind.Undefined => DBNull.Value,
-                JsonValueKind.True => true,
-                JsonValueKind.False => false,
-                JsonValueKind.Number => element.TryGetInt32(out int i) ? (object)i
-                                    : element.TryGetInt64(out long l) ? (object)l
-                                    : (object)element.GetDecimal(),
-                JsonValueKind.String => DateTime.TryParse(element.GetString(), out DateTime dt)
-                                    ? (object)DateTime.SpecifyKind(dt, DateTimeKind.Unspecified)
-                                    : (object?)element.GetString() ?? DBNull.Value,
-                _ => element.GetRawText()
-            };
-        }
     }
 
     public static string[] SplitAndTrim(string input)
     {
         if (string.IsNullOrWhiteSpace(input))
-        {
             return Array.Empty<string>();
-        }
 
-        // Matches lines like --Job1, --job2, --JOB10 (case-insensitive, allowing leading/trailing spaces)
         string pattern = @"^\s*--job\d+\s*$";
 
         return Regex.Split(input, pattern, RegexOptions.IgnoreCase | RegexOptions.Multiline)
@@ -313,7 +186,7 @@ internal static class Program
                     .ToArray();
     }
 
-private static IConfiguration LoadSettings()
+    private static IConfiguration LoadSettings()
     {
         string configPath = Path.Combine(AppContext.BaseDirectory, "appsettings.json");
         if (!File.Exists(configPath))

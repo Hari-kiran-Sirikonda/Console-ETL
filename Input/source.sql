@@ -1,2 +1,2 @@
 --Job1
-dbo.GetAgentInteractions
+dbo.GetAgents

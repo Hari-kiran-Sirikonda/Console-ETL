@@ -101123,3 +101123,143 @@ DETAIL: Detail redacted as it may contain sensitive data. Specify 'Include Error
 2026-12-10 12:38:30,842 INFO  [2] SqlAgentManager.Program - Starting the Operation on Pair 1
 2026-12-10 12:38:30,842 INFO  [2] SqlAgentManager.Program - Successfully copied the data Pair 1
 2026-12-10 12:38:33,165 INFO  [2] SqlAgentManager.Program - Successfully Inserted the data Pair 1
+2026-12-10 14:33:55,547 INFO  [2] SqlAgentManager.Program - Total Pairs Validated: 1
+2026-12-10 14:33:55,555 INFO  [2] SqlAgentManager.Program - Entered the Procedure Block.
+2026-12-10 14:33:55,556 INFO  [2] SqlAgentManager.Program - Starting Procedure Operation on Pair 1: dbo.GetAgentInteractions -> usp_insert_agent_interactions_archive
+2026-12-10 14:33:56,199 INFO  [2] SqlAgentManager.Program - Successfully processed 10000 records for Pair 1
+2026-12-10 14:33:56,200 INFO  [2] SqlAgentManager.Program - All operations finished successfully.
+2026-12-10 14:36:47,995 INFO  [2] SqlAgentManager.Program - Total Pairs Validated: 1
+2026-12-10 14:36:48,003 INFO  [2] SqlAgentManager.Program - Entered the Procedure Block.
+2026-12-10 14:36:48,003 INFO  [2] SqlAgentManager.Program - Starting Procedure Operation on Pair 1: dbo.Agents -> usp_insert_agent_interactions_archive
+2026-12-10 14:36:48,122 ERROR [2] SqlAgentManager.Program - Operation failed.
+Microsoft.Data.SqlClient.SqlException (0x80131904): The request for procedure 'Agents' failed because 'Agents' is a table object.
+   at Microsoft.Data.SqlClient.SqlConnection.OnError(SqlException exception, Boolean breakConnection, Action`1 wrapCloseInAction)
+   at Microsoft.Data.SqlClient.Connection.SqlConnectionInternal.OnError(SqlException exception, Boolean breakConnection, Action`1 wrapCloseInAction)
+   at Microsoft.Data.SqlClient.Parser.TdsParser.ThrowExceptionAndWarning(TdsParserStateObject stateObj, SqlCommand command, Boolean callerHasConnectionLock, Boolean asyncClose)
+   at Microsoft.Data.SqlClient.Parser.TdsParser.TryRun(RunBehavior runBehavior, SqlCommand cmdHandler, SqlDataReader dataStream, BulkCopySimpleResultSet bulkCopyHandler, TdsParserStateObject stateObj, Boolean& dataReady)
+   at Microsoft.Data.SqlClient.SqlDataReader.TryConsumeMetaData()
+   at Microsoft.Data.SqlClient.SqlDataReader.get_MetaData()
+   at Microsoft.Data.SqlClient.SqlCommand.FinishExecuteReader(SqlDataReader ds, RunBehavior runBehavior, String resetOptionsString, Boolean isInternal, Boolean forDescribeParameterEncryption, Boolean shouldCacheForAlwaysEncrypted)
+   at Microsoft.Data.SqlClient.SqlCommand.RunExecuteReaderTds(CommandBehavior cmdBehavior, RunBehavior runBehavior, Boolean returnStream, Boolean isAsync, Int32 timeout, Task& task, Boolean asyncWrite, Boolean isRetry, SqlDataReader ds, Boolean describeParameterEncryptionRequest)
+   at Microsoft.Data.SqlClient.SqlCommand.RunExecuteReader(CommandBehavior cmdBehavior, RunBehavior runBehavior, Boolean returnStream, TaskCompletionSource`1 completion, Int32 timeout, Task& executeTask, Boolean& usedCache, Boolean asyncWrite, Boolean isRetry, String method, CancellationToken cancellationToken)
+   at Microsoft.Data.SqlClient.SqlCommand.RunExecuteReader(CommandBehavior cmdBehavior, RunBehavior runBehavior, Boolean returnStream, String method)
+   at Microsoft.Data.SqlClient.SqlCommand.ExecuteReader(CommandBehavior behavior)
+   at Microsoft.Data.SqlClient.SqlCommand.ExecuteReader()
+   at SqlAgentManager.Program.ExecuteStoredProcedureAsJson(String connectionString, String spName) in C:\Users\hsirikonda\source\repos\ConsoleSQLServerJob\Program.cs:line 112
+   at SqlAgentManager.Program.Main() in C:\Users\hsirikonda\source\repos\ConsoleSQLServerJob\Program.cs:line 66
+ClientConnectionId:43c6f2b2-4663-4d64-bd7a-0cb19c667d2c
+Error Number:2809,State:1,Class:16
+2026-12-10 14:37:17,847 INFO  [2] SqlAgentManager.Program - Total Pairs Validated: 1
+2026-12-10 14:37:17,855 INFO  [2] SqlAgentManager.Program - Entered the Procedure Block.
+2026-12-10 14:37:17,855 INFO  [2] SqlAgentManager.Program - Starting Procedure Operation on Pair 1: dbo.Agents -> agents_archive
+2026-12-10 14:37:17,972 ERROR [2] SqlAgentManager.Program - Operation failed.
+Microsoft.Data.SqlClient.SqlException (0x80131904): The request for procedure 'Agents' failed because 'Agents' is a table object.
+   at Microsoft.Data.SqlClient.SqlConnection.OnError(SqlException exception, Boolean breakConnection, Action`1 wrapCloseInAction)
+   at Microsoft.Data.SqlClient.Connection.SqlConnectionInternal.OnError(SqlException exception, Boolean breakConnection, Action`1 wrapCloseInAction)
+   at Microsoft.Data.SqlClient.Parser.TdsParser.ThrowExceptionAndWarning(TdsParserStateObject stateObj, SqlCommand command, Boolean callerHasConnectionLock, Boolean asyncClose)
+   at Microsoft.Data.SqlClient.Parser.TdsParser.TryRun(RunBehavior runBehavior, SqlCommand cmdHandler, SqlDataReader dataStream, BulkCopySimpleResultSet bulkCopyHandler, TdsParserStateObject stateObj, Boolean& dataReady)
+   at Microsoft.Data.SqlClient.SqlDataReader.TryConsumeMetaData()
+   at Microsoft.Data.SqlClient.SqlDataReader.get_MetaData()
+   at Microsoft.Data.SqlClient.SqlCommand.FinishExecuteReader(SqlDataReader ds, RunBehavior runBehavior, String resetOptionsString, Boolean isInternal, Boolean forDescribeParameterEncryption, Boolean shouldCacheForAlwaysEncrypted)
+   at Microsoft.Data.SqlClient.SqlCommand.RunExecuteReaderTds(CommandBehavior cmdBehavior, RunBehavior runBehavior, Boolean returnStream, Boolean isAsync, Int32 timeout, Task& task, Boolean asyncWrite, Boolean isRetry, SqlDataReader ds, Boolean describeParameterEncryptionRequest)
+   at Microsoft.Data.SqlClient.SqlCommand.RunExecuteReader(CommandBehavior cmdBehavior, RunBehavior runBehavior, Boolean returnStream, TaskCompletionSource`1 completion, Int32 timeout, Task& executeTask, Boolean& usedCache, Boolean asyncWrite, Boolean isRetry, String method, CancellationToken cancellationToken)
+   at Microsoft.Data.SqlClient.SqlCommand.RunExecuteReader(CommandBehavior cmdBehavior, RunBehavior runBehavior, Boolean returnStream, String method)
+   at Microsoft.Data.SqlClient.SqlCommand.ExecuteReader(CommandBehavior behavior)
+   at Microsoft.Data.SqlClient.SqlCommand.ExecuteReader()
+   at SqlAgentManager.Program.ExecuteStoredProcedureAsJson(String connectionString, String spName) in C:\Users\hsirikonda\source\repos\ConsoleSQLServerJob\Program.cs:line 112
+   at SqlAgentManager.Program.Main() in C:\Users\hsirikonda\source\repos\ConsoleSQLServerJob\Program.cs:line 66
+ClientConnectionId:9646b621-7cdf-44ce-b6c3-2edf7e340a8b
+Error Number:2809,State:1,Class:16
+2026-12-10 14:40:44,846 INFO  [2] SqlAgentManager.Program - Total Pairs Validated: 1
+2026-12-10 14:40:44,853 INFO  [2] SqlAgentManager.Program - Entered the Procedure Block.
+2026-12-10 14:40:44,854 INFO  [2] SqlAgentManager.Program - Starting Procedure Operation on Pair 1: dbo.GetAgents -> agents_archive
+2026-12-10 14:40:45,151 ERROR [2] SqlAgentManager.Program - Operation failed.
+Npgsql.PostgresException (0x80004005): 42883: procedure agents_archive(jsonb) does not exist
+
+POSITION: 6
+DETAIL: Detail redacted as it may contain sensitive data. Specify 'Include Error Detail' in the connection string to include this information.
+   at Npgsql.Internal.NpgsqlConnector.ReadMessageLong(Boolean async, DataRowLoadingMode dataRowLoadingMode, Boolean readingNotifications, Boolean isReadingPrependedMessage)
+   at System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder`1.StateMachineBox`1.System.Threading.Tasks.Sources.IValueTaskSource<TResult>.GetResult(Int16 token)
+   at Npgsql.NpgsqlDataReader.NextResult(Boolean async, Boolean isConsuming, CancellationToken cancellationToken)
+   at Npgsql.NpgsqlDataReader.NextResult(Boolean async, Boolean isConsuming, CancellationToken cancellationToken)
+   at Npgsql.NpgsqlDataReader.NextResult()
+   at Npgsql.NpgsqlCommand.ExecuteReader(Boolean async, CommandBehavior behavior, CancellationToken cancellationToken)
+   at Npgsql.NpgsqlCommand.ExecuteReader(Boolean async, CommandBehavior behavior, CancellationToken cancellationToken)
+   at Npgsql.NpgsqlCommand.ExecuteNonQuery(Boolean async, CancellationToken cancellationToken)
+   at Npgsql.NpgsqlCommand.ExecuteNonQuery()
+   at SqlAgentManager.Program.InsertJsonIntoPostgresProcedure(String connectionString, String procedureName, String jsonData) in C:\Users\hsirikonda\source\repos\ConsoleSQLServerJob\Program.cs:line 164
+   at SqlAgentManager.Program.Main() in C:\Users\hsirikonda\source\repos\ConsoleSQLServerJob\Program.cs:line 68
+  Exception data:
+    Severity: ERROR
+    SqlState: 42883
+    MessageText: procedure agents_archive(jsonb) does not exist
+    Detail: Detail redacted as it may contain sensitive data. Specify 'Include Error Detail' in the connection string to include this information.
+    Position: 6
+    File: parse_func.c
+    Line: 647
+    Routine: ParseFuncOrColumn
+2026-12-10 14:41:26,311 INFO  [2] SqlAgentManager.Program - Total Pairs Validated: 1
+2026-12-10 14:41:26,318 INFO  [2] SqlAgentManager.Program - Entered the Procedure Block.
+2026-12-10 14:41:26,318 INFO  [2] SqlAgentManager.Program - Starting Procedure Operation on Pair 1: dbo.GetAgents -> usp_insert_agent_interactions_archive
+2026-12-10 14:41:26,610 ERROR [2] SqlAgentManager.Program - Operation failed.
+Npgsql.PostgresException (0x80004005): 23502: null value in column "interaction_id" of relation "agent_interactions_archive" violates not-null constraint
+
+DETAIL: Detail redacted as it may contain sensitive data. Specify 'Include Error Detail' in the connection string to include this information.
+   at Npgsql.Internal.NpgsqlConnector.ReadMessageLong(Boolean async, DataRowLoadingMode dataRowLoadingMode, Boolean readingNotifications, Boolean isReadingPrependedMessage)
+   at System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder`1.StateMachineBox`1.System.Threading.Tasks.Sources.IValueTaskSource<TResult>.GetResult(Int16 token)
+   at Npgsql.NpgsqlDataReader.NextResult(Boolean async, Boolean isConsuming, CancellationToken cancellationToken)
+   at Npgsql.NpgsqlDataReader.NextResult(Boolean async, Boolean isConsuming, CancellationToken cancellationToken)
+   at Npgsql.NpgsqlDataReader.NextResult()
+   at Npgsql.NpgsqlCommand.ExecuteReader(Boolean async, CommandBehavior behavior, CancellationToken cancellationToken)
+   at Npgsql.NpgsqlCommand.ExecuteReader(Boolean async, CommandBehavior behavior, CancellationToken cancellationToken)
+   at Npgsql.NpgsqlCommand.ExecuteNonQuery(Boolean async, CancellationToken cancellationToken)
+   at Npgsql.NpgsqlCommand.ExecuteNonQuery()
+   at SqlAgentManager.Program.InsertJsonIntoPostgresProcedure(String connectionString, String procedureName, String jsonData) in C:\Users\hsirikonda\source\repos\ConsoleSQLServerJob\Program.cs:line 164
+   at SqlAgentManager.Program.Main() in C:\Users\hsirikonda\source\repos\ConsoleSQLServerJob\Program.cs:line 68
+  Exception data:
+    Severity: ERROR
+    SqlState: 23502
+    MessageText: null value in column "interaction_id" of relation "agent_interactions_archive" violates not-null constraint
+    Detail: Detail redacted as it may contain sensitive data. Specify 'Include Error Detail' in the connection string to include this information.
+    Where: SQL statement "INSERT INTO public.agent_interactions_archive (
+        interaction_id,
+        agent_id,
+        queue_name,
+        call_direction,
+        duration_seconds,
+        disposition,
+        call_timestamp,
+        last_updated
+    )
+    SELECT 
+        x."InteractionID",
+        x."AgentID",
+        x."QueueName",
+        x."CallDirection",
+        x."DurationSeconds",
+        x."Disposition",
+        x."CallTimestamp",
+        x."LastUpdated"
+    FROM jsonb_to_recordset(p_interactions) AS x(
+        "InteractionID" INT,
+        "AgentID" INT,
+        "QueueName" VARCHAR(100),
+        "CallDirection" VARCHAR(50),
+        "DurationSeconds" INT,
+        "Disposition" VARCHAR(100),
+        "CallTimestamp" TIMESTAMP,
+        "LastUpdated" TIMESTAMP
+    )
+    ON CONFLICT (interaction_id) DO NOTHING"
+PL/pgSQL function usp_insert_agent_interactions_archive(jsonb) line 3 at SQL statement
+    SchemaName: public
+    TableName: agent_interactions_archive
+    ColumnName: interaction_id
+    File: execMain.c
+    Line: 2246
+    Routine: ReportNotNullViolationError
+2026-12-10 14:45:21,576 INFO  [2] SqlAgentManager.Program - Total Pairs Validated: 1
+2026-12-10 14:45:21,584 INFO  [2] SqlAgentManager.Program - Entered the Procedure Block.
+2026-12-10 14:45:21,584 INFO  [2] SqlAgentManager.Program - Starting Procedure Operation on Pair 1: dbo.GetAgents -> usp_insert_agents_archive
+2026-12-10 14:45:21,884 INFO  [2] SqlAgentManager.Program - Successfully processed 10 records for Pair 1
+2026-12-10 14:45:21,884 INFO  [2] SqlAgentManager.Program - All operations finished successfully.
