@@ -84,6 +84,8 @@ internal static class Program
                     Logger.Info($"Starting Procedure Operation on Pair {i + 1}");
 
                     string jsonResult = ExecuteSourceScriptAsJson(sourceProvider, sourceConnectionString, sourceScript);
+                    Logger.Info($"Serialized JSON payload for Pair {i + 1}: {jsonResult}");
+
                     int processedCount = ExecuteDestinationJsonScript(destProvider, destinationConnectionString, destScript, jsonResult);
 
                     Console.WriteLine($"-- Successfully processed {processedCount} records for Pair {i + 1}");
@@ -159,7 +161,12 @@ internal static class Program
                 var row = new Dictionary<string, object?>(reader.FieldCount);
                 for (int i = 0; i < reader.FieldCount; i++)
                 {
-                    row[reader.GetName(i)] = reader.IsDBNull(i) ? null : reader.GetValue(i);
+                    object? val = reader.IsDBNull(i) ? null : reader.GetValue(i);
+                    if (val is DateTime dt && dt.TimeOfDay == TimeSpan.Zero)
+                    {
+                        val = dt.ToString("yyyy-MM-dd");
+                    }
+                    row[reader.GetName(i)] = val;
                 }
                 rows.Add(row);
             }
@@ -229,12 +236,12 @@ internal static class Program
                 command.Parameters.Add(new NpgsqlParameter
                 {
                     Value = jsonData,
-                    NpgsqlDbType = NpgsqlDbType.Jsonb
+                    NpgsqlDbType = NpgsqlDbType.Text
                 });
             }
-            else if (query.Contains("@p0", StringComparison.OrdinalIgnoreCase))
+            else if (Regex.IsMatch(query, @"@JsonData\b", RegexOptions.IgnoreCase))
             {
-                command.Parameters.Add(new NpgsqlParameter("p0", NpgsqlDbType.Jsonb)
+                command.Parameters.Add(new NpgsqlParameter("JsonData", NpgsqlDbType.Text)
                 {
                     Value = jsonData
                 });
@@ -242,16 +249,28 @@ internal static class Program
         }
         else if (provider == DbProvider.SqlServer)
         {
-            // Supports @p0 or @JsonData placeholders in SQL Server EXEC statements
-            if (query.Contains("@p0", StringComparison.OrdinalIgnoreCase))
+            // Only bind @JsonData if it is used in the script and NOT already declared via T-SQL DECLARE
+            bool usesJsonData = Regex.IsMatch(query, @"@JsonData\b", RegexOptions.IgnoreCase);
+            bool declaresJsonData = Regex.IsMatch(query, @"\bDECLARE\s+@JsonData\b", RegexOptions.IgnoreCase);
+
+            if (usesJsonData && !declaresJsonData)
             {
-                var param = new SqlParameter("@p0", SqlDbType.NVarChar, -1) { Value = jsonData };
-                command.Parameters.Add(param);
+                command.Parameters.Add(new SqlParameter("@JsonData", SqlDbType.NVarChar, -1)
+                {
+                    Value = jsonData
+                });
             }
-            else if (query.Contains("@JsonData", StringComparison.OrdinalIgnoreCase))
+
+            // If @startTime is referenced in dest.sql without a T-SQL DECLARE, supply it automatically
+            bool usesStartTime = Regex.IsMatch(query, @"@startTime\b", RegexOptions.IgnoreCase);
+            bool declaresStartTime = Regex.IsMatch(query, @"\bDECLARE\s+@startTime\b", RegexOptions.IgnoreCase);
+
+            if (usesStartTime && !declaresStartTime)
             {
-                var param = new SqlParameter("@JsonData", SqlDbType.NVarChar, -1) { Value = jsonData };
-                command.Parameters.Add(param);
+                command.Parameters.Add(new SqlParameter("@startTime", SqlDbType.DateTime2)
+                {
+                    Value = DateTime.UtcNow
+                });
             }
         }
     }
