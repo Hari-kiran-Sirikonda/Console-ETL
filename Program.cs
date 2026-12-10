@@ -5,10 +5,17 @@ using Microsoft.Extensions.Configuration;
 using Npgsql;
 using NpgsqlTypes;
 using System.Data;
+using System.Data.Common;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
 namespace SqlAgentManager;
+
+internal enum DbProvider
+{
+    SqlServer,
+    Postgres
+}
 
 internal static class Program
 {
@@ -25,9 +32,15 @@ internal static class Program
 
             string sourceConnectionString = GetRequiredSetting(settings, "ConnectionStrings:Source");
             string destinationConnectionString = GetRequiredSetting(settings, "ConnectionStrings:Destination");
+            DbProvider sourceProvider = GetProviderSetting(settings, "DatabaseProviders:Source");
+            DbProvider destProvider = GetProviderSetting(settings, "DatabaseProviders:Destination");
+
             int batchSize = GetBatchSize(settings);
             int totalPairs = int.Parse(GetRequiredSetting(settings, "totalPairs"));
             bool isProcedure = GetBooleanSetting(settings, "IsProcedure");
+
+            Console.WriteLine($"-- Pipeline Direction: {sourceProvider} -> {destProvider}");
+            Logger.Info($"Pipeline Direction: {sourceProvider} -> {destProvider}");
 
             string completeSourceText = ReadQuery("source.sql");
             string completeDestText = ReadQuery("dest.sql");
@@ -44,7 +57,14 @@ internal static class Program
                     Console.WriteLine($"-- Starting Query Operation on Pair {i + 1}");
                     Logger.Info($"Starting Query Operation on Pair {i + 1}");
 
-                    CopyBatches(sourceConnectionString, destinationConnectionString, batchSize, sourceItems[i], destItems[i]);
+                    CopyBatches(
+                        sourceProvider,
+                        sourceConnectionString,
+                        destProvider,
+                        destinationConnectionString,
+                        batchSize,
+                        sourceItems[i],
+                        destItems[i]);
 
                     Console.WriteLine($"-- Successfully copied data for Pair {i + 1}");
                     Logger.Info($"Successfully copied data for Pair {i + 1}");
@@ -57,15 +77,14 @@ internal static class Program
 
                 for (int i = 0; i < totalPairs; i++)
                 {
-                    string sourceProcedure = sourceItems[i];
-                    string destProcedure = destItems[i];
+                    string sourceScript = sourceItems[i];
+                    string destScript = destItems[i];
 
-                    Console.WriteLine($"-- Starting Procedure Operation on Pair {i + 1}: {sourceProcedure} -> {destProcedure}");
-                    Logger.Info($"Starting Procedure Operation on Pair {i + 1}: {sourceProcedure} -> {destProcedure}");
+                    Console.WriteLine($"-- Starting Procedure Operation on Pair {i + 1}");
+                    Logger.Info($"Starting Procedure Operation on Pair {i + 1}");
 
-                    string jsonResult = ExecuteSqlScriptAsJson(sourceConnectionString, sourceProcedure);
-                    Console.WriteLine(jsonResult);
-                    int processedCount = InsertJsonIntoPostgresProcedure(destinationConnectionString, destProcedure, jsonResult);
+                    string jsonResult = ExecuteSourceScriptAsJson(sourceProvider, sourceConnectionString, sourceScript);
+                    int processedCount = ExecuteDestinationJsonScript(destProvider, destinationConnectionString, destScript, jsonResult);
 
                     Console.WriteLine($"-- Successfully processed {processedCount} records for Pair {i + 1}");
                     Logger.Info($"Successfully processed {processedCount} records for Pair {i + 1}");
@@ -83,6 +102,16 @@ internal static class Program
         }
     }
 
+    private static DbConnection CreateConnection(DbProvider provider, string connectionString)
+    {
+        return provider switch
+        {
+            DbProvider.SqlServer => new SqlConnection(connectionString),
+            DbProvider.Postgres => new NpgsqlConnection(connectionString),
+            _ => throw new NotSupportedException($"Unsupported database provider: {provider}")
+        };
+    }
+
     private static void ValidatePairs(string[] sourceItems, string[] destItems, int totalPairs)
     {
         if (sourceItems.Length != destItems.Length)
@@ -98,7 +127,7 @@ internal static class Program
         Logger.Info($"Total Pairs Validated: {totalPairs}");
     }
 
-    public static string ExecuteSqlScriptAsJson(string connectionString, string sqlScript)
+    public static string ExecuteSourceScriptAsJson(DbProvider provider, string connectionString, string sqlScript)
     {
         if (string.IsNullOrWhiteSpace(connectionString))
             throw new ArgumentException("Connection string cannot be empty.", nameof(connectionString));
@@ -106,41 +135,44 @@ internal static class Program
         if (string.IsNullOrWhiteSpace(sqlScript))
             throw new ArgumentException("SQL script cannot be empty.", nameof(sqlScript));
 
-        // Remove standalone 'GO' lines in case they exist in source.sql
-        string cleanedScript = Regex.Replace(
-            sqlScript,
-            @"^\s*GO\s*$",
-            string.Empty,
-            RegexOptions.IgnoreCase | RegexOptions.Multiline).Trim();
+        string cleanedScript = provider == DbProvider.SqlServer
+            ? StripSqlServerGoStatements(sqlScript)
+            : sqlScript.Trim();
 
         var rows = new List<Dictionary<string, object?>>();
 
-        using var connection = new SqlConnection(connectionString);
-        using var command = new SqlCommand(cleanedScript, connection)
-        {
-            CommandType = CommandType.Text
-        };
+        using DbConnection connection = CreateConnection(provider, connectionString);
+        using DbCommand command = connection.CreateCommand();
+        command.CommandText = cleanedScript;
+        command.CommandType = CommandType.Text;
 
         connection.Open();
-        using SqlDataReader reader = command.ExecuteReader();
+        using DbDataReader reader = command.ExecuteReader();
 
-        while (reader.Read())
+        do
         {
-            var row = new Dictionary<string, object?>(reader.FieldCount);
-            for (int i = 0; i < reader.FieldCount; i++)
+            if (reader.FieldCount == 0)
+                continue;
+
+            while (reader.Read())
             {
-                row[reader.GetName(i)] = reader.IsDBNull(i) ? null : reader.GetValue(i);
+                var row = new Dictionary<string, object?>(reader.FieldCount);
+                for (int i = 0; i < reader.FieldCount; i++)
+                {
+                    row[reader.GetName(i)] = reader.IsDBNull(i) ? null : reader.GetValue(i);
+                }
+                rows.Add(row);
             }
-            rows.Add(row);
-        }
+        } while (reader.NextResult());
 
         return JsonSerializer.Serialize(rows);
     }
 
-    public static int InsertJsonIntoPostgresProcedure(
-    string connectionString,
-    string destQuery,
-    string jsonData)
+    public static int ExecuteDestinationJsonScript(
+        DbProvider provider,
+        string connectionString,
+        string destQuery,
+        string jsonData)
     {
         if (string.IsNullOrWhiteSpace(connectionString))
             throw new ArgumentException("Connection string cannot be empty.", nameof(connectionString));
@@ -159,30 +191,22 @@ internal static class Program
         if (rowCount == 0)
             return 0;
 
-        using var connection = new NpgsqlConnection(connectionString);
+        string cleanedQuery = provider == DbProvider.SqlServer
+            ? StripSqlServerGoStatements(destQuery)
+            : destQuery.Trim();
+
+        using DbConnection connection = CreateConnection(provider, connectionString);
         connection.Open();
 
-        using var transaction = connection.BeginTransaction();
+        using DbTransaction transaction = connection.BeginTransaction();
         try
         {
-            using var command = new NpgsqlCommand(destQuery, connection, transaction);
+            using DbCommand command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = cleanedQuery;
+            command.CommandType = CommandType.Text;
 
-            // Bind JSONB parameter if the query in dest.sql uses $1 or @p0
-            if (destQuery.Contains("$1"))
-            {
-                command.Parameters.Add(new NpgsqlParameter
-                {
-                    Value = jsonData,
-                    NpgsqlDbType = NpgsqlDbType.Jsonb
-                });
-            }
-            else if (destQuery.Contains("@p0", StringComparison.OrdinalIgnoreCase))
-            {
-                command.Parameters.Add(new NpgsqlParameter("p0", NpgsqlDbType.Jsonb)
-                {
-                    Value = jsonData
-                });
-            }
+            BindJsonParameter(provider, command, cleanedQuery, jsonData);
 
             command.ExecuteNonQuery();
 
@@ -196,6 +220,227 @@ internal static class Program
         }
     }
 
+    private static void BindJsonParameter(DbProvider provider, DbCommand command, string query, string jsonData)
+    {
+        if (provider == DbProvider.Postgres)
+        {
+            if (query.Contains("$1"))
+            {
+                command.Parameters.Add(new NpgsqlParameter
+                {
+                    Value = jsonData,
+                    NpgsqlDbType = NpgsqlDbType.Jsonb
+                });
+            }
+            else if (query.Contains("@p0", StringComparison.OrdinalIgnoreCase))
+            {
+                command.Parameters.Add(new NpgsqlParameter("p0", NpgsqlDbType.Jsonb)
+                {
+                    Value = jsonData
+                });
+            }
+        }
+        else if (provider == DbProvider.SqlServer)
+        {
+            // Supports @p0 or @JsonData placeholders in SQL Server EXEC statements
+            if (query.Contains("@p0", StringComparison.OrdinalIgnoreCase))
+            {
+                var param = new SqlParameter("@p0", SqlDbType.NVarChar, -1) { Value = jsonData };
+                command.Parameters.Add(param);
+            }
+            else if (query.Contains("@JsonData", StringComparison.OrdinalIgnoreCase))
+            {
+                var param = new SqlParameter("@JsonData", SqlDbType.NVarChar, -1) { Value = jsonData };
+                command.Parameters.Add(param);
+            }
+        }
+    }
+
+    private static void CopyBatches(
+        DbProvider sourceProvider,
+        string sourceConnectionString,
+        DbProvider destProvider,
+        string destinationConnectionString,
+        int batchSize,
+        string sourceQuery,
+        string destinationQuery)
+    {
+        CopyCheckpoint checkpoint = LoadCheckpoint();
+        int offset = checkpoint.NextOffset;
+        int totalCopied = 0;
+
+        if (offset > 0)
+            Logger.Info($"Resuming copy from source offset {offset}.");
+
+        using DbConnection sourceConnection = CreateConnection(sourceProvider, sourceConnectionString);
+        using DbConnection destinationConnection = CreateConnection(destProvider, destinationConnectionString);
+        sourceConnection.Open();
+        destinationConnection.Open();
+
+        while (true)
+        {
+            DataTable batch = ReadSourceBatch(sourceProvider, sourceConnection, sourceQuery, offset, batchSize);
+            if (batch.Rows.Count == 0)
+            {
+                DeleteCheckpoint();
+                break;
+            }
+
+            int copiedInBatch = InsertDestinationBatch(destProvider, destinationConnection, destinationQuery, batch);
+            offset += batch.Rows.Count;
+            totalCopied += copiedInBatch;
+            SaveCheckpoint(new CopyCheckpoint(offset));
+
+            Console.WriteLine($"[Progress]: Read {batch.Rows.Count} rows; inserted {copiedInBatch}; total inserted {totalCopied}.");
+            Logger.Info($"Processed batch at offset {offset}. Read {batch.Rows.Count}, inserted {copiedInBatch}.");
+
+            if (batch.Rows.Count < batchSize)
+            {
+                DeleteCheckpoint();
+                break;
+            }
+        }
+    }
+
+    private static DataTable ReadSourceBatch(
+        DbProvider provider,
+        DbConnection connection,
+        string query,
+        int offset,
+        int batchSize)
+    {
+        using DbCommand command = connection.CreateCommand();
+        command.CommandText = provider == DbProvider.SqlServer ? StripSqlServerGoStatements(query) : query;
+
+        AddGenericParameter(provider, command, "@Offset", offset, typeof(int));
+        AddGenericParameter(provider, command, "@BatchSize", batchSize, typeof(int));
+
+        using DbDataReader reader = command.ExecuteReader();
+        var batch = new DataTable();
+        batch.Load(reader);
+        return batch;
+    }
+
+    private static int InsertDestinationBatch(
+        DbProvider provider,
+        DbConnection connection,
+        string query,
+        DataTable batch)
+    {
+        bool usePositionalParameters = query.Contains("@p0", StringComparison.OrdinalIgnoreCase);
+
+        using DbTransaction transaction = connection.BeginTransaction();
+        try
+        {
+            int inserted = 0;
+            foreach (DataRow row in batch.Rows)
+            {
+                using DbCommand command = connection.CreateCommand();
+                command.Transaction = transaction;
+                command.CommandText = query;
+
+                for (int columnIndex = 0; columnIndex < batch.Columns.Count; columnIndex++)
+                {
+                    DataColumn column = batch.Columns[columnIndex];
+                    string parameterName = usePositionalParameters ? $"@p{columnIndex}" : $"@{column.ColumnName}";
+                    AddGenericParameter(provider, command, parameterName, row[column], column.DataType);
+                }
+
+                inserted += command.ExecuteNonQuery();
+            }
+
+            transaction.Commit();
+            return inserted;
+        }
+        catch
+        {
+            transaction.Rollback();
+            throw;
+        }
+    }
+
+    private static void AddGenericParameter(
+        DbProvider provider,
+        DbCommand command,
+        string name,
+        object value,
+        Type dataType)
+    {
+        object dbValue = value == DBNull.Value ? DBNull.Value : value;
+
+        if (provider == DbProvider.Postgres && command is NpgsqlCommand npgsqlCmd)
+        {
+            npgsqlCmd.Parameters.Add(name, GetPostgresType(dataType)).Value = dbValue;
+        }
+        else if (provider == DbProvider.SqlServer && command is SqlCommand sqlCmd)
+        {
+            sqlCmd.Parameters.Add(name, GetSqlServerType(dataType)).Value = dbValue;
+        }
+    }
+
+    private static SqlDbType GetSqlServerType(Type dataType)
+    {
+        Type type = Nullable.GetUnderlyingType(dataType) ?? dataType;
+
+        return type switch
+        {
+            _ when type == typeof(bool) => SqlDbType.Bit,
+            _ when type == typeof(byte) => SqlDbType.TinyInt,
+            _ when type == typeof(short) => SqlDbType.SmallInt,
+            _ when type == typeof(int) => SqlDbType.Int,
+            _ when type == typeof(long) => SqlDbType.BigInt,
+            _ when type == typeof(float) => SqlDbType.Real,
+            _ when type == typeof(double) => SqlDbType.Float,
+            _ when type == typeof(decimal) => SqlDbType.Decimal,
+            _ when type == typeof(Guid) => SqlDbType.UniqueIdentifier,
+            _ when type == typeof(DateTime) => SqlDbType.DateTime2,
+            _ when type == typeof(DateTimeOffset) => SqlDbType.DateTimeOffset,
+            _ when type == typeof(DateOnly) => SqlDbType.Date,
+            _ when type == typeof(TimeOnly) => SqlDbType.Time,
+            _ when type == typeof(TimeSpan) => SqlDbType.Time,
+            _ when type == typeof(byte[]) => SqlDbType.VarBinary,
+            _ when type == typeof(string) => SqlDbType.NVarChar,
+            _ => throw new NotSupportedException(
+                $"Source column type '{type.FullName}' is not supported by the generic SQL Server mapping.")
+        };
+    }
+
+    private static NpgsqlDbType GetPostgresType(Type dataType)
+    {
+        Type type = Nullable.GetUnderlyingType(dataType) ?? dataType;
+
+        return type switch
+        {
+            _ when type == typeof(bool) => NpgsqlDbType.Boolean,
+            _ when type == typeof(byte) => NpgsqlDbType.Smallint,
+            _ when type == typeof(short) => NpgsqlDbType.Smallint,
+            _ when type == typeof(int) => NpgsqlDbType.Integer,
+            _ when type == typeof(long) => NpgsqlDbType.Bigint,
+            _ when type == typeof(float) => NpgsqlDbType.Real,
+            _ when type == typeof(double) => NpgsqlDbType.Double,
+            _ when type == typeof(decimal) => NpgsqlDbType.Numeric,
+            _ when type == typeof(Guid) => NpgsqlDbType.Uuid,
+            _ when type == typeof(DateTime) => NpgsqlDbType.Timestamp,
+            _ when type == typeof(DateTimeOffset) => NpgsqlDbType.TimestampTz,
+            _ when type == typeof(DateOnly) => NpgsqlDbType.Date,
+            _ when type == typeof(TimeOnly) => NpgsqlDbType.Time,
+            _ when type == typeof(TimeSpan) => NpgsqlDbType.Interval,
+            _ when type == typeof(byte[]) => NpgsqlDbType.Bytea,
+            _ when type == typeof(string) => NpgsqlDbType.Text,
+            _ => throw new NotSupportedException(
+                $"Source column type '{type.FullName}' is not supported by the generic PostgreSQL mapping.")
+        };
+    }
+
+    private static string StripSqlServerGoStatements(string sql)
+    {
+        return Regex.Replace(
+            sql,
+            @"^\s*GO\s*$",
+            string.Empty,
+            RegexOptions.IgnoreCase | RegexOptions.Multiline).Trim();
+    }
+
     public static string[] SplitAndTrim(string input)
     {
         if (string.IsNullOrWhiteSpace(input))
@@ -207,6 +452,33 @@ internal static class Program
                     .Select(query => query.Trim())
                     .Where(query => !string.IsNullOrWhiteSpace(query))
                     .ToArray();
+    }
+
+    private static CopyCheckpoint LoadCheckpoint()
+    {
+        if (!File.Exists(CheckpointPath))
+            return new CopyCheckpoint(0);
+
+        string content = File.ReadAllText(CheckpointPath);
+        CopyCheckpoint? checkpoint = JsonSerializer.Deserialize<CopyCheckpoint>(content);
+        if (checkpoint is null || checkpoint.NextOffset < 0)
+            throw new InvalidOperationException($"Checkpoint file is invalid: {CheckpointPath}");
+
+        return checkpoint;
+    }
+
+    private static void SaveCheckpoint(CopyCheckpoint checkpoint)
+    {
+        string temporaryPath = CheckpointPath + ".tmp";
+        string content = JsonSerializer.Serialize(checkpoint, new JsonSerializerOptions { WriteIndented = true });
+        File.WriteAllText(temporaryPath, content);
+        File.Move(temporaryPath, CheckpointPath, overwrite: true);
+    }
+
+    private static void DeleteCheckpoint()
+    {
+        if (File.Exists(CheckpointPath))
+            File.Delete(CheckpointPath);
     }
 
     private static IConfiguration LoadSettings()
@@ -237,152 +509,6 @@ internal static class Program
             throw new FileNotFoundException($"Logging configuration file was not found: {logConfigPath}");
 
         XmlConfigurator.Configure(new FileInfo(logConfigPath));
-    }
-
-    private static void CopyBatches(
-        string sourceConnectionString,
-        string destinationConnectionString,
-        int batchSize,
-        string sourceQuery,
-        string destinationQuery)
-    {
-        CopyCheckpoint checkpoint = LoadCheckpoint();
-        int offset = checkpoint.NextOffset;
-        int totalCopied = 0;
-
-        if (offset > 0)
-            Logger.Info($"Resuming copy from source offset {offset}.");
-
-        using var sourceConnection = new SqlConnection(sourceConnectionString);
-        using var destinationConnection = new NpgsqlConnection(destinationConnectionString);
-        sourceConnection.Open();
-        destinationConnection.Open();
-
-        while (true)
-        {
-            DataTable batch = ReadSourceBatch(sourceConnection, sourceQuery, offset, batchSize);
-            if (batch.Rows.Count == 0)
-            {
-                DeleteCheckpoint();
-                break;
-            }
-
-            int copiedInBatch = InsertDestinationBatch(destinationConnection, destinationQuery, batch);
-            offset += batch.Rows.Count;
-            totalCopied += copiedInBatch;
-            SaveCheckpoint(new CopyCheckpoint(offset));
-
-            Console.WriteLine($"[Progress]: Read {batch.Rows.Count} rows; inserted {copiedInBatch}; total inserted {totalCopied}.");
-            Logger.Info($"Processed batch at offset {offset}. Read {batch.Rows.Count}, inserted {copiedInBatch}.");
-
-            if (batch.Rows.Count < batchSize)
-            {
-                DeleteCheckpoint();
-                break;
-            }
-        }
-    }
-
-    private static CopyCheckpoint LoadCheckpoint()
-    {
-        if (!File.Exists(CheckpointPath))
-            return new CopyCheckpoint(0);
-
-        string content = File.ReadAllText(CheckpointPath);
-        CopyCheckpoint? checkpoint = JsonSerializer.Deserialize<CopyCheckpoint>(content);
-        if (checkpoint is null || checkpoint.NextOffset < 0)
-            throw new InvalidOperationException($"Checkpoint file is invalid: {CheckpointPath}");
-
-        return checkpoint;
-    }
-
-    private static void SaveCheckpoint(CopyCheckpoint checkpoint)
-    {
-        string temporaryPath = CheckpointPath + ".tmp";
-        string content = JsonSerializer.Serialize(checkpoint, new JsonSerializerOptions { WriteIndented = true });
-        File.WriteAllText(temporaryPath, content);
-        File.Move(temporaryPath, CheckpointPath, overwrite: true);
-    }
-
-    private static void DeleteCheckpoint()
-    {
-        if (File.Exists(CheckpointPath))
-            File.Delete(CheckpointPath);
-    }
-
-    private static DataTable ReadSourceBatch(SqlConnection connection, string query, int offset, int batchSize)
-    {
-        using var command = new SqlCommand(query, connection);
-        command.Parameters.Add("@Offset", SqlDbType.Int).Value = offset;
-        command.Parameters.Add("@BatchSize", SqlDbType.Int).Value = batchSize;
-
-        using var reader = command.ExecuteReader();
-        var batch = new DataTable();
-        batch.Load(reader);
-        return batch;
-    }
-
-    private static int InsertDestinationBatch(NpgsqlConnection connection, string query, DataTable batch)
-    {
-        bool usePositionalParameters = query.Contains("@p0", StringComparison.OrdinalIgnoreCase);
-
-        using NpgsqlTransaction transaction = connection.BeginTransaction();
-        try
-        {
-            int inserted = 0;
-            foreach (DataRow row in batch.Rows)
-            {
-                using var command = new NpgsqlCommand(query, connection, transaction);
-                for (int columnIndex = 0; columnIndex < batch.Columns.Count; columnIndex++)
-                {
-                    DataColumn column = batch.Columns[columnIndex];
-                    string parameterName = usePositionalParameters ? $"@p{columnIndex}" : $"@{column.ColumnName}";
-                    AddParameter(command, parameterName, GetPostgresType(column.DataType), row[column]);
-                }
-
-                inserted += command.ExecuteNonQuery();
-            }
-
-            transaction.Commit();
-            return inserted;
-        }
-        catch
-        {
-            transaction.Rollback();
-            throw;
-        }
-    }
-
-    private static void AddParameter(NpgsqlCommand command, string name, NpgsqlDbType type, object value)
-    {
-        command.Parameters.Add(name, type).Value = value == DBNull.Value ? DBNull.Value : value;
-    }
-
-    private static NpgsqlDbType GetPostgresType(Type dataType)
-    {
-        Type type = Nullable.GetUnderlyingType(dataType) ?? dataType;
-
-        return type switch
-        {
-            _ when type == typeof(bool) => NpgsqlDbType.Boolean,
-            _ when type == typeof(byte) => NpgsqlDbType.Smallint,
-            _ when type == typeof(short) => NpgsqlDbType.Smallint,
-            _ when type == typeof(int) => NpgsqlDbType.Integer,
-            _ when type == typeof(long) => NpgsqlDbType.Bigint,
-            _ when type == typeof(float) => NpgsqlDbType.Real,
-            _ when type == typeof(double) => NpgsqlDbType.Double,
-            _ when type == typeof(decimal) => NpgsqlDbType.Numeric,
-            _ when type == typeof(Guid) => NpgsqlDbType.Uuid,
-            _ when type == typeof(DateTime) => NpgsqlDbType.Timestamp,
-            _ when type == typeof(DateTimeOffset) => NpgsqlDbType.TimestampTz,
-            _ when type == typeof(DateOnly) => NpgsqlDbType.Date,
-            _ when type == typeof(TimeOnly) => NpgsqlDbType.Time,
-            _ when type == typeof(TimeSpan) => NpgsqlDbType.Interval,
-            _ when type == typeof(byte[]) => NpgsqlDbType.Bytea,
-            _ when type == typeof(string) => NpgsqlDbType.Text,
-            _ => throw new NotSupportedException(
-                $"Source column type '{type.FullName}' is not supported by the generic PostgreSQL mapping.")
-        };
     }
 
     private static string ReadQuery(string fileName)
@@ -418,6 +544,15 @@ internal static class Program
             throw new InvalidOperationException($"Setting '{key}' must be 'true' or 'false' in appsettings.json.");
 
         return result;
+    }
+
+    private static DbProvider GetProviderSetting(IConfiguration settings, string key)
+    {
+        string value = GetRequiredSetting(settings, key);
+        if (!Enum.TryParse(value, ignoreCase: true, out DbProvider provider))
+            throw new InvalidOperationException($"Setting '{key}' must be 'SqlServer' or 'Postgres' in appsettings.json.");
+
+        return provider;
     }
 
     private sealed record CopyCheckpoint(int NextOffset);
