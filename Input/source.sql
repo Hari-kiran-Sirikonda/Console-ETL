@@ -1,2 +1,2 @@
 --Job1
-dbo.GetAgents
+Execute dbo.GetAgents;

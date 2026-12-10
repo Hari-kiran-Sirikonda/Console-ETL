@@ -101263,3 +101263,67 @@ PL/pgSQL function usp_insert_agent_interactions_archive(jsonb) line 3 at SQL sta
 2026-12-10 14:45:21,584 INFO  [2] SqlAgentManager.Program - Starting Procedure Operation on Pair 1: dbo.GetAgents -> usp_insert_agents_archive
 2026-12-10 14:45:21,884 INFO  [2] SqlAgentManager.Program - Successfully processed 10 records for Pair 1
 2026-12-10 14:45:21,884 INFO  [2] SqlAgentManager.Program - All operations finished successfully.
+2026-12-10 14:55:46,372 INFO  [2] SqlAgentManager.Program - Total Pairs Validated: 1
+2026-12-10 14:55:46,379 INFO  [2] SqlAgentManager.Program - Entered the Procedure Block.
+2026-12-10 14:55:46,379 INFO  [2] SqlAgentManager.Program - Starting Procedure Operation on Pair 1: dbo.GetAgents -> usp_insert_agents_archive
+2026-12-10 14:55:46,671 ERROR [2] SqlAgentManager.Program - Operation failed.
+Npgsql.PostgresException (0x80004005): 26000: prepared statement "usp_insert_agents_archive" does not exist
+   at Npgsql.Internal.NpgsqlConnector.ReadMessageLong(Boolean async, DataRowLoadingMode dataRowLoadingMode, Boolean readingNotifications, Boolean isReadingPrependedMessage)
+   at System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder`1.StateMachineBox`1.System.Threading.Tasks.Sources.IValueTaskSource<TResult>.GetResult(Int16 token)
+   at Npgsql.NpgsqlDataReader.NextResult(Boolean async, Boolean isConsuming, CancellationToken cancellationToken)
+   at Npgsql.NpgsqlDataReader.NextResult(Boolean async, Boolean isConsuming, CancellationToken cancellationToken)
+   at Npgsql.NpgsqlDataReader.NextResult()
+   at Npgsql.NpgsqlCommand.ExecuteReader(Boolean async, CommandBehavior behavior, CancellationToken cancellationToken)
+   at Npgsql.NpgsqlCommand.ExecuteReader(Boolean async, CommandBehavior behavior, CancellationToken cancellationToken)
+   at Npgsql.NpgsqlCommand.ExecuteNonQuery(Boolean async, CancellationToken cancellationToken)
+   at Npgsql.NpgsqlCommand.ExecuteNonQuery()
+   at SqlAgentManager.Program.InsertJsonIntoPostgresProcedure(String connectionString, String procedureName, String jsonData) in C:\Users\hsirikonda\source\repos\ConsoleSQLServerJob\Program.cs:line 164
+   at SqlAgentManager.Program.Main() in C:\Users\hsirikonda\source\repos\ConsoleSQLServerJob\Program.cs:line 68
+  Exception data:
+    Severity: ERROR
+    SqlState: 26000
+    MessageText: prepared statement "usp_insert_agents_archive" does not exist
+    File: prepare.c
+    Line: 456
+    Routine: FetchPreparedStatement
+2026-12-10 14:56:16,663 INFO  [2] SqlAgentManager.Program - Total Pairs Validated: 1
+2026-12-10 14:56:16,671 INFO  [2] SqlAgentManager.Program - Entered the Procedure Block.
+2026-12-10 14:56:16,671 INFO  [2] SqlAgentManager.Program - Starting Procedure Operation on Pair 1: dbo.GetAgents -> usp_insert_agents_archive
+2026-12-10 14:56:16,961 INFO  [2] SqlAgentManager.Program - Successfully processed 10 records for Pair 1
+2026-12-10 14:56:16,961 INFO  [2] SqlAgentManager.Program - All operations finished successfully.
+2026-12-10 15:07:42,134 INFO  [2] SqlAgentManager.Program - Total Pairs Validated: 1
+2026-12-10 15:07:42,141 INFO  [2] SqlAgentManager.Program - Entered the Procedure Block.
+2026-12-10 15:07:42,141 INFO  [2] SqlAgentManager.Program - Starting Procedure Operation on Pair 1: dbo.GetAgents -> call usp_insert_agents_archive;
+2026-12-10 15:07:42,419 ERROR [2] SqlAgentManager.Program - Operation failed.
+Npgsql.PostgresException (0x80004005): 42601: syntax error at end of input
+
+POSITION: 31
+   at Npgsql.Internal.NpgsqlConnector.ReadMessageLong(Boolean async, DataRowLoadingMode dataRowLoadingMode, Boolean readingNotifications, Boolean isReadingPrependedMessage)
+   at System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder`1.StateMachineBox`1.System.Threading.Tasks.Sources.IValueTaskSource<TResult>.GetResult(Int16 token)
+   at Npgsql.NpgsqlDataReader.NextResult(Boolean async, Boolean isConsuming, CancellationToken cancellationToken)
+   at Npgsql.NpgsqlDataReader.NextResult(Boolean async, Boolean isConsuming, CancellationToken cancellationToken)
+   at Npgsql.NpgsqlDataReader.NextResult()
+   at Npgsql.NpgsqlCommand.ExecuteReader(Boolean async, CommandBehavior behavior, CancellationToken cancellationToken)
+   at Npgsql.NpgsqlCommand.ExecuteReader(Boolean async, CommandBehavior behavior, CancellationToken cancellationToken)
+   at Npgsql.NpgsqlCommand.ExecuteNonQuery(Boolean async, CancellationToken cancellationToken)
+   at Npgsql.NpgsqlCommand.ExecuteNonQuery()
+   at SqlAgentManager.Program.InsertJsonIntoPostgresProcedure(String connectionString, String destQuery, String jsonData) in C:\Users\hsirikonda\source\repos\ConsoleSQLServerJob\Program.cs:line 174
+   at SqlAgentManager.Program.Main() in C:\Users\hsirikonda\source\repos\ConsoleSQLServerJob\Program.cs:line 68
+  Exception data:
+    Severity: ERROR
+    SqlState: 42601
+    MessageText: syntax error at end of input
+    Position: 31
+    File: scan.l
+    Line: 1207
+    Routine: scanner_yyerror
+2026-12-10 15:10:54,322 INFO  [2] SqlAgentManager.Program - Total Pairs Validated: 1
+2026-12-10 15:10:54,329 INFO  [2] SqlAgentManager.Program - Entered the Procedure Block.
+2026-12-10 15:10:54,329 INFO  [2] SqlAgentManager.Program - Starting Procedure Operation on Pair 1: dbo.GetAgents -> CALL usp_insert_agents_archive(@p0);
+2026-12-10 15:10:54,626 INFO  [2] SqlAgentManager.Program - Successfully processed 10 records for Pair 1
+2026-12-10 15:10:54,626 INFO  [2] SqlAgentManager.Program - All operations finished successfully.
+2026-12-10 15:17:28,689 INFO  [2] SqlAgentManager.Program - Total Pairs Validated: 1
+2026-12-10 15:17:28,696 INFO  [2] SqlAgentManager.Program - Entered the Procedure Block.
+2026-12-10 15:17:28,696 INFO  [2] SqlAgentManager.Program - Starting Procedure Operation on Pair 1: Execute dbo.GetAgents; -> CALL usp_insert_agents_archive(@p0);
+2026-12-10 15:17:28,979 INFO  [2] SqlAgentManager.Program - Successfully processed 10 records for Pair 1
+2026-12-10 15:17:28,979 INFO  [2] SqlAgentManager.Program - All operations finished successfully.

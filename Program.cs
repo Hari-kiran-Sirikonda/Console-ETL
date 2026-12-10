@@ -63,7 +63,7 @@ internal static class Program
                     Console.WriteLine($"-- Starting Procedure Operation on Pair {i + 1}: {sourceProcedure} -> {destProcedure}");
                     Logger.Info($"Starting Procedure Operation on Pair {i + 1}: {sourceProcedure} -> {destProcedure}");
 
-                    string jsonResult = ExecuteStoredProcedureAsJson(sourceConnectionString, sourceProcedure);
+                    string jsonResult = ExecuteSqlScriptAsJson(sourceConnectionString, sourceProcedure);
                     Console.WriteLine(jsonResult);
                     int processedCount = InsertJsonIntoPostgresProcedure(destinationConnectionString, destProcedure, jsonResult);
 
@@ -98,14 +98,27 @@ internal static class Program
         Logger.Info($"Total Pairs Validated: {totalPairs}");
     }
 
-    public static string ExecuteStoredProcedureAsJson(string connectionString, string spName)
+    public static string ExecuteSqlScriptAsJson(string connectionString, string sqlScript)
     {
+        if (string.IsNullOrWhiteSpace(connectionString))
+            throw new ArgumentException("Connection string cannot be empty.", nameof(connectionString));
+
+        if (string.IsNullOrWhiteSpace(sqlScript))
+            throw new ArgumentException("SQL script cannot be empty.", nameof(sqlScript));
+
+        // Remove standalone 'GO' lines in case they exist in source.sql
+        string cleanedScript = Regex.Replace(
+            sqlScript,
+            @"^\s*GO\s*$",
+            string.Empty,
+            RegexOptions.IgnoreCase | RegexOptions.Multiline).Trim();
+
         var rows = new List<Dictionary<string, object?>>();
 
         using var connection = new SqlConnection(connectionString);
-        using var command = new SqlCommand(spName, connection)
+        using var command = new SqlCommand(cleanedScript, connection)
         {
-            CommandType = CommandType.StoredProcedure
+            CommandType = CommandType.Text
         };
 
         connection.Open();
@@ -125,15 +138,15 @@ internal static class Program
     }
 
     public static int InsertJsonIntoPostgresProcedure(
-        string connectionString,
-        string procedureName,
-        string jsonData)
+    string connectionString,
+    string destQuery,
+    string jsonData)
     {
         if (string.IsNullOrWhiteSpace(connectionString))
             throw new ArgumentException("Connection string cannot be empty.", nameof(connectionString));
 
-        if (string.IsNullOrWhiteSpace(procedureName))
-            throw new ArgumentException("Procedure name cannot be empty.", nameof(procedureName));
+        if (string.IsNullOrWhiteSpace(destQuery))
+            throw new ArgumentException("Destination query cannot be empty.", nameof(destQuery));
 
         if (string.IsNullOrWhiteSpace(jsonData))
             return 0;
@@ -152,14 +165,24 @@ internal static class Program
         using var transaction = connection.BeginTransaction();
         try
         {
-            string sql = $"CALL {procedureName}($1);";
+            using var command = new NpgsqlCommand(destQuery, connection, transaction);
 
-            using var command = new NpgsqlCommand(sql, connection, transaction);
-            command.Parameters.Add(new NpgsqlParameter
+            // Bind JSONB parameter if the query in dest.sql uses $1 or @p0
+            if (destQuery.Contains("$1"))
             {
-                Value = jsonData,
-                NpgsqlDbType = NpgsqlDbType.Jsonb
-            });
+                command.Parameters.Add(new NpgsqlParameter
+                {
+                    Value = jsonData,
+                    NpgsqlDbType = NpgsqlDbType.Jsonb
+                });
+            }
+            else if (destQuery.Contains("@p0", StringComparison.OrdinalIgnoreCase))
+            {
+                command.Parameters.Add(new NpgsqlParameter("p0", NpgsqlDbType.Jsonb)
+                {
+                    Value = jsonData
+                });
+            }
 
             command.ExecuteNonQuery();
 
