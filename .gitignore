@@ -1,0 +1,18 @@
+
+# Visual Studio temporary files
+.vs/
+[Bb]in/
+[Oo]bj/
+
+# Visual Studio user-specific files
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+
+# Build output
+[Dd]ebug/
+[Rr]elease/
+
+# NuGet packages
+packages/

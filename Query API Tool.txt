@@ -1,0 +1,20 @@
+IsComplete
+IsKnownContact
+LanguageId
+vCX360SurveyGvp
+EvaluationInteractionId
+
+CXInteractionId -> String(uniqueId)
+601052ed-c766-4a5b-9c12-f3dc2ef4d65e
+0faa74b4-0ea7-41f6-ac0b-1ec5d0365a0d
+c07d189f-fa5d-4009-9a47-25b4bd25390c
+f80cae78-7413-4c4f-8a2f-6f4d2643ef75
+9016f80a-8e0d-48cc-a8c5-ddab5dd82ded
+8c3b0120-f0ee-4921-b43c-6bb11f3e448f
+10d9c139-d464-46d6-abb5-d1a60c182872
+db1d534e-3d69-40f1-a1fb-65d8a75425d8
+227d332c-09e7-4381-82cf-cc045b5dc185
+9c5a733e-f2e3-4345-8515-d3270d6b354c
+
+
+The query is executing the directly hardcoded text from the query. But the passwords and databases should be taken from the .env file.

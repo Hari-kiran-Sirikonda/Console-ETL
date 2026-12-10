@@ -1,0 +1,465 @@
+PROJECT FLOW DOCUMENTATION - GENERIC TABLE COPY
+===============================================
+
+1. PURPOSE
+----------
+This .NET 10 console application copies data from a SQL Server source table to a PostgreSQL destination table.
+
+The application does not create SQL Server Agent jobs or stored procedures. It reads source rows in memory-sized batches and inserts each batch into the destination database.
+
+The copy is generic:
+- The source query returns all columns using SELECT *.
+- The application discovers the column names from the returned DataTable schema.
+- The destination column list is generated at runtime.
+- The destination parameter list is generated at runtime.
+- PostgreSQL parameter types are inferred from the .NET data type of each source column.
+
+Current high-level flow:
+
+	SQL Server source table
+			|
+			| source-select.sql
+			| SELECT * with OFFSET/FETCH
+			v
+	DataTable containing one batch
+			|
+			| Dynamic column and parameter mapping
+			| destination-insert.sql template
+			v
+	PostgreSQL destination table
+
+
+2. PROJECT FILES
+----------------
+
+Program.cs
+	Contains configuration, validation, database connections, batch processing, dynamic SQL generation, type mapping, transactions, logging, and error handling.
+
+Input/source-select.sql
+	SQL Server source query template. It returns all columns from the configured source table and reads only one batch at a time.
+
+Input/destination-insert.sql
+	PostgreSQL destination insert template. The application fills in the destination table, generated column names, and generated parameter names.
+
+appsettings.json
+	Contains SQL Server and PostgreSQL connection strings, table names, log directory, and batch size.
+
+log4net.config
+	Configures rolling file logging.
+
+ConsoleSQLServerJob.csproj
+	Targets .NET 10 and references Microsoft.Data.SqlClient, Npgsql, Microsoft.Extensions.Configuration.Json, and log4net.
+
+PROJECT_FLOW.txt
+	This document.
+
+
+3. STARTUP FLOW
+---------------
+
+1. Program.Main() starts.
+2. appsettings.json is loaded from the application output directory.
+3. log4net is configured using log4net.config.
+4. The following required settings are read:
+
+	   ConnectionStrings:Source
+	   ConnectionStrings:Destination
+	   SourceTableName
+	   DestinationTableName
+	   BatchSize
+
+5. SourceTableName and DestinationTableName are validated as SQL identifiers.
+6. BatchSize is parsed and must be greater than zero.
+7. The destination provider is detected from the destination connection string.
+8. CopyBatches() is called.
+
+If startup validation fails, the error is displayed, written to the log, and the process exits with code 1.
+
+
+4. DATABASE PROVIDER FLOW
+-------------------------
+
+The application uses different providers for the two database systems:
+
+	Source SQL Server       Microsoft.Data.SqlClient / SqlConnection
+	Destination PostgreSQL  Npgsql / NpgsqlConnection
+
+The source connection string must use SQL Server keywords such as Server, Database, Integrated Security, User ID, or Password.
+
+The destination connection string must use PostgreSQL keywords such as Host, Port, Database, Username, and Password.
+
+Example configuration:
+
+	"Source": "Server=localhost;Database=SourceDB;Integrated Security=True;TrustServerCertificate=True;"
+	"Destination": "Host=localhost;Port=5432;Database=destinationdb;Username=postgres;Password=password;"
+
+A PostgreSQL connection string must be opened with NpgsqlConnection. Passing it to SqlConnection causes an error such as:
+
+	Keyword not supported: 'host'
+
+Both connections are opened once before the batch loop and disposed automatically when copying finishes.
+
+
+5. QUERY FILE PROCESSING
+------------------------
+
+The application loads these files from the output Input directory:
+
+	Input/source-select.sql
+	Input/destination-insert.sql
+
+The following table tokens are replaced before execution:
+
+	__SOURCE_TABLE_NAME__
+	__DESTINATION_TABLE_NAME__
+
+The table names are configuration values. Data values are never concatenated into SQL; they are passed through parameters.
+
+The destination query also contains these runtime placeholders:
+
+	__DESTINATION_COLUMNS__
+	__DESTINATION_PARAMETERS__
+
+These placeholders are filled after the first source batch has been read because the application needs the DataTable column schema before it can build the insert statement.
+
+
+6. GENERIC SOURCE QUERY FLOW
+----------------------------
+
+The source query is:
+
+	SELECT *
+	FROM __SOURCE_TABLE_NAME__
+	ORDER BY (SELECT NULL)
+	OFFSET @Offset ROWS
+	FETCH NEXT @BatchSize ROWS ONLY;
+
+The application supplies:
+
+	@Offset     Number of source rows to skip.
+	@BatchSize  Maximum number of rows to return.
+
+The first batch starts with Offset = 0. After a batch is processed, Offset is increased by the number of rows read.
+
+Example with BatchSize = 3:
+
+	First read:  Offset 0,  rows 1 through 3
+	Second read: Offset 3,  rows 4 through 6
+	Third read:  Offset 6,  rows 7 through 9
+
+The source query does not depend on InteractionID or any other specific column. It can therefore be used with tables that have different column names and different numbers of columns.
+
+The source table should remain stable while copying. Because the generic query uses OFFSET and does not assume a primary key or ordering column, inserting or deleting source rows during the copy can affect which rows are returned in later batches. For a changing source table, a configured stable ordering column or snapshot strategy would be more appropriate.
+
+
+7. DATATABLE SCHEMA DISCOVERY
+-----------------------------
+
+ReadSourceBatch() executes source-select.sql with SqlCommand and loads the result into a DataTable.
+
+The DataTable provides:
+
+	- Column names
+	- Column count
+	- CLR data types
+	- Row values
+	- DBNull values
+
+The application does not refer to specific columns such as InteractionID, AgentID, QueueName, or LastUpdated.
+
+For every DataColumn in the DataTable, the application creates:
+
+	- A quoted PostgreSQL destination column name.
+	- A generated PostgreSQL parameter name.
+	- A PostgreSQL parameter type based on the DataColumn.DataType.
+
+Generated parameter names use this format:
+
+	@p0, @p1, @p2, ...
+
+The names are based on column position, so column names do not need to be valid parameter names.
+
+
+8. GENERIC DESTINATION QUERY FLOW
+---------------------------------
+
+The destination query template is:
+
+	INSERT INTO __DESTINATION_TABLE_NAME__
+	(
+		__DESTINATION_COLUMNS__
+	)
+	VALUES
+	(
+		__DESTINATION_PARAMETERS__
+	);
+
+For a source table with columns:
+
+	CustomerId, Name, CreatedDate
+
+The application generates a query equivalent to:
+
+	INSERT INTO destination_table
+	(
+		"CustomerId", "Name", "CreatedDate"
+	)
+	VALUES
+	(
+		@p0, @p1, @p2
+	);
+
+Column names are quoted as PostgreSQL identifiers. Embedded double quotes are escaped.
+
+The generic strategy assumes that the destination table contains matching column names. If source and destination column names are different, an explicit mapping configuration would be required.
+
+
+9. CLR-TO-POSTGRESQL TYPE MAPPING
+---------------------------------
+
+The application maps common source CLR types to NpgsqlDbType values:
+
+	CLR type              PostgreSQL type
+	----------------------------------------
+	bool                  Boolean
+	byte                  Smallint
+	short                 Smallint
+	int                   Integer
+	long                  Bigint
+	float                 Real
+	double                Double
+	decimal               Numeric
+	Guid                  Uuid
+	DateTime              Timestamp
+	DateTimeOffset        TimestampTz
+	DateOnly              Date
+	TimeOnly              Time
+	TimeSpan              Interval
+	byte[]                Bytea
+	string                Text
+
+If a source column has an unsupported CLR type, the application throws a NotSupportedException before inserting the batch.
+
+If a source value is DBNull.Value, the application sends database NULL.
+
+The destination PostgreSQL column types must be compatible with the values and mapped parameter types.
+
+
+10. BATCH INSERT AND TRANSACTION FLOW
+-------------------------------------
+
+For each DataTable batch:
+
+1. The application builds the destination SQL using the DataTable columns.
+2. A PostgreSQL transaction is started.
+3. The application loops through every DataRow.
+4. A new NpgsqlCommand is created for the destination insert template.
+5. One parameter is created for every DataColumn.
+6. The row values are assigned to the generated parameters.
+7. The insert command is executed.
+8. After all rows in the batch succeed, the transaction is committed.
+
+If any row fails:
+
+1. The current batch transaction is rolled back.
+2. No rows from that batch remain committed.
+3. The exception is logged.
+4. The error is displayed on the console.
+5. The process exits with code 1.
+
+Each batch has its own transaction. Previously committed batches are not rolled back if a later batch fails.
+
+
+11. COMPLETE BATCH LOOP
+-----------------------
+
+The runtime sequence is:
+
+	1. Set Offset = 0 and totalCopied = 0.
+	2. Read up to BatchSize rows from SQL Server.
+	3. If zero rows are returned, finish successfully.
+	4. Discover the DataTable columns and CLR data types.
+	5. Generate destination column names and parameter names.
+	6. Begin a PostgreSQL transaction.
+	7. Insert every row in the DataTable.
+	8. Commit the transaction.
+	9. Increase Offset by the number of rows read.
+   10. Increase totalCopied by the number of inserted rows.
+   11. Display and log progress.
+   12. If the batch is smaller than BatchSize, finish.
+   13. Otherwise, read the next batch.
+
+Progress output has this form:
+
+	[Progress]: Read <rows read> rows; inserted <rows inserted>; total inserted <total inserted>.
+
+
+12. COMPLETION FLOW
+-------------------
+
+When no more rows are available, the batch loop ends.
+
+The application logs completion and displays:
+
+	[Completed]: All available source rows were copied.
+
+The process exits successfully with code 0.
+
+
+13. ERROR FLOW
+--------------
+
+Errors can occur during configuration, file loading, table validation, connection opening, query execution, type mapping, or insertion.
+
+Main() catches unhandled exceptions and:
+
+	1. Displays the exception message.
+	2. Writes the exception to the log.
+	3. Sets Environment.ExitCode to 1.
+	4. Exits without displaying the completion message.
+
+Common errors include:
+
+	Configuration file not found
+		appsettings.json is missing from the output directory.
+
+	Query file not found
+		A required file is missing from the output Input directory.
+
+	Keyword not supported: 'host'
+		A PostgreSQL connection string was passed to SqlConnection.
+
+	Authentication failure
+		The database credentials are invalid.
+
+	Connection refused
+		The server is unavailable, the port is incorrect, or network access is blocked.
+
+	Invalid table name
+		A configured table name contains unsupported characters.
+
+	Unsupported source type
+		A DataColumn type is not included in the generic PostgreSQL mapping.
+
+	Destination column error
+		The destination table does not contain a matching column or has an incompatible type.
+
+	Duplicate key violation
+		The destination table rejects a row because a unique or primary key value already exists. The current insert template does not perform an existence check.
+
+
+14. TABLE COMPATIBILITY REQUIREMENTS
+------------------------------------
+
+The generic implementation can process tables with different column counts, column names, and supported data types.
+
+For a successful copy:
+
+	- The source query must return all columns that should be copied.
+	- The destination table must contain columns with matching names.
+	- The source and destination data types must be compatible.
+	- Destination required columns without defaults must be present in the source result.
+	- Generated PostgreSQL parameter types must be accepted by the destination columns.
+	- The source table should remain stable during the copy when using OFFSET pagination.
+
+Source and destination column renaming is not automatic. A separate mapping section would be needed for cases such as source CustomerID to destination ClientID.
+
+
+15. CONFIGURATION EXAMPLE
+--------------------------
+
+	{
+	  "ConnectionStrings": {
+		"Source": "Server=localhost;Database=SourceDB;Integrated Security=True;TrustServerCertificate=True;",
+		"Destination": "Host=localhost;Port=5432;Database=destinationdb;Username=postgres;Password=password;"
+	  },
+	  "LogDirectory": "C:\\Logs\\ConsoleSQLServerJob",
+	  "SourceTableName": "dbo.AgentInteractions",
+	  "DestinationTableName": "public.agentinteractionsarchive",
+	  "BatchSize": 5000
+	}
+
+To copy a different table, change SourceTableName and DestinationTableName, provided the tables have matching column names and compatible types.
+
+
+16. HIGH-LEVEL FLOW SUMMARY
+---------------------------
+
+	Start application
+		|
+		v
+	Load configuration and logging
+		|
+		v
+	Validate table names and BatchSize
+		|
+		v
+	Load source and destination query templates
+		|
+		v
+	Open SQL Server source connection
+		|
+		v
+	Open PostgreSQL destination connection
+		|
+		v
+	Set Offset = 0
+		|
+		v
+	Read SELECT * batch into DataTable
+		|
+		v
+	Discover columns and CLR types
+		|
+		v
+	Generate destination columns and @p0, @p1, ... parameters
+		|
+		v
+	Insert batch inside PostgreSQL transaction
+		|
+		+---- Failure? Roll back current batch and exit with code 1
+		|
+		v
+	Commit transaction and increase Offset
+		|
+		+---- Batch smaller than BatchSize? Complete
+		|
+		+---- Otherwise read next batch
+		|
+		v
+	Display completion message
+		|
+		v
+	Exit successfully
+
+
+17. IDENTIFIER CASE CONVERSION
+------------------------------
+
+The application automatically determines the destination naming convention from the destination connection string. No naming-convention setting is required.
+
+When the destination connection string is PostgreSQL, source identifiers are converted to snake_case:
+
+	AgentId       -> agent_id
+	CallTimestamp -> call_timestamp
+	AgentInteractions -> agent_interactions
+
+When the destination connection string is SQL Server, source identifiers are converted to PascalCase:
+
+	agent_id       -> AgentId
+	call_timestamp -> CallTimestamp
+	agent_interactions -> AgentInteractions
+
+The conversion is performed by separate methods before destination SQL is generated:
+
+	ConvertIdentifierCase()
+	ConvertToSnakeCase()
+	ConvertToPascalCase()
+
+The destination table's final identifier is converted while database/schema qualifiers are preserved. For example:
+
+	public.AgentInteractions -> public.agent_interactions
+
+Every generated destination column is converted using the same setting. The source query column names are not changed; only destination identifiers are changed.
+
+The provider detection uses NpgsqlConnectionStringBuilder for PostgreSQL and SqlConnectionStringBuilder for SQL Server. The detected destination provider determines which conversion method is used automatically.
