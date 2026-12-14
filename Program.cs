@@ -276,13 +276,16 @@ internal static class Program
     DbProvider provider,
     string connectionString,
     string jsonPayload,
-    int logInterval = 500)
+    int logInterval = 500,
+    int? batchSize = null)
     {
         if (string.IsNullOrWhiteSpace(connectionString))
             throw new ArgumentException("Connection string cannot be empty.", nameof(connectionString));
 
         if (string.IsNullOrWhiteSpace(jsonPayload))
             throw new ArgumentException("JSON payload cannot be empty.", nameof(jsonPayload));
+
+        int effectiveBatchSize = ResolveBatchSize(batchSize);
 
         // Expected shape: [ { "adm.BusinessUnit": [ { ... }, ... ] }, ... ]
         var tableBlocks = JsonSerializer.Deserialize<List<Dictionary<string, List<Dictionary<string, JsonElement>>>>>(jsonPayload)
@@ -325,74 +328,166 @@ internal static class Program
                     if (columns.Count == 0)
                         continue;
 
-                    Console.WriteLine($"[Table {blockIndex + 1}/{tableBlocks.Count}] Starting {destTable} ({rows.Count} rows)...");
-                    Logger.Info($"[Table {blockIndex + 1}/{tableBlocks.Count}] Starting {destTable} ({rows.Count} rows)...");
+                    // Delete existing records from the destination table before inserting new ones
+                    int deletedRows = DeleteAllRows(connection, transaction, destTable);
+                    Console.WriteLine($"[Table {blockIndex + 1}/{tableBlocks.Count}] Deleted {deletedRows} existing rows from {destTable}.");
+                    Logger.Info($"[Table {blockIndex + 1}/{tableBlocks.Count}] Deleted {deletedRows} existing rows from {destTable}.");
+
+                    Console.WriteLine($"[Table {blockIndex + 1}/{tableBlocks.Count}] Starting bulk insert into {destTable} ({rows.Count} rows, BatchSize: {effectiveBatchSize})...");
+                    Logger.Info($"[Table {blockIndex + 1}/{tableBlocks.Count}] Starting bulk insert into {destTable} ({rows.Count} rows, BatchSize: {effectiveBatchSize})...");
 
                     bool hasIdentityColumn = false;
                     if (provider == DbProvider.SqlServer)
                     {
                         hasIdentityColumn = TableHasIdentityColumn(connection, transaction, rawTableName);
-                        if (hasIdentityColumn)
-                        {
-                            ExecuteNonQueryCommand(connection, transaction, $"SET IDENTITY_INSERT {destTable} ON;");
-                        }
                     }
 
-                    string insertSql = BuildInsertSql(provider, destTable, columns);
-
-                    using DbCommand cmd = connection.CreateCommand();
-                    cmd.Transaction = transaction;
-                    cmd.CommandText = insertSql;
-                    cmd.CommandType = CommandType.Text;
-
-                    var parameters = new DbParameter[columns.Count];
-                    for (int i = 0; i < columns.Count; i++)
-                    {
-                        DbParameter param = cmd.CreateParameter();
-                        param.ParameterName = $"@p{i}";
-                        cmd.Parameters.Add(param);
-                        parameters[i] = param;
-                    }
+                    var destinationTypes = GetDestinationColumnTypes(connection, transaction, provider, rawTableName);
 
                     int tableInsertedRows = 0;
+                    int rowsSinceLastLog = 0;
 
-                    for (int rowIndex = 0; rowIndex < rows.Count; rowIndex++)
+                    if (provider == DbProvider.SqlServer && connection is SqlConnection sqlConn && transaction is SqlTransaction sqlTx)
                     {
-                        var row = rows[rowIndex];
+                        DataTable batchTable = CreateBatchDataTable(destTable, columns);
 
-                        for (int i = 0; i < columns.Count; i++)
+                        SqlBulkCopyOptions copyOptions = hasIdentityColumn
+                            ? SqlBulkCopyOptions.KeepIdentity
+                            : SqlBulkCopyOptions.Default;
+
+                        using var bulkCopy = new SqlBulkCopy(sqlConn, copyOptions, sqlTx)
                         {
-                            object? dbValue = row.TryGetValue(columns[i], out JsonElement elem)
-                                ? ConvertJsonElement(elem, provider)
-                                : DBNull.Value;
+                            DestinationTableName = destTable,
+                            BatchSize = effectiveBatchSize,
+                            BulkCopyTimeout = 0
+                        };
 
-                            parameters[i].ResetDbType();
-                            parameters[i].Value = dbValue ?? DBNull.Value;
+                        foreach (string col in columns)
+                        {
+                            bulkCopy.ColumnMappings.Add(col, col);
                         }
 
-                        try
-                        {
-                            int affected = cmd.ExecuteNonQuery();
-                            tableInsertedRows += affected;
-                            totalInsertedRows += affected;
+                        int batchStartIndex = 0;
 
-                            if (logInterval > 0 && tableInsertedRows % logInterval == 0 && tableInsertedRows < rows.Count)
+                        for (int rowIndex = 0; rowIndex < rows.Count; rowIndex++)
+                        {
+                            DataRow dr = batchTable.NewRow();
+                            var row = rows[rowIndex];
+
+                            for (int i = 0; i < columns.Count; i++)
                             {
-                                Console.WriteLine($"  -> {destTable}: {tableInsertedRows}/{rows.Count} rows copied (Total: {totalInsertedRows})");
-                                Logger.Info($"{destTable}: {tableInsertedRows}/{rows.Count} rows copied (Total: {totalInsertedRows})");
+                                destinationTypes.TryGetValue(columns[i], out string? destinationType);
+                                object? dbValue = row.TryGetValue(columns[i], out JsonElement elem)
+                                    ? ConvertJsonElement(elem, provider, destinationType)
+                                    : DBNull.Value;
+
+                                dr[i] = dbValue ?? DBNull.Value;
+                            }
+
+                            batchTable.Rows.Add(dr);
+
+                            bool isBatchFull = batchTable.Rows.Count >= effectiveBatchSize;
+                            bool isLastRow = rowIndex == rows.Count - 1;
+
+                            if (isBatchFull || isLastRow)
+                            {
+                                int currentBatchCount = batchTable.Rows.Count;
+                                try
+                                {
+                                    bulkCopy.WriteToServer(batchTable);
+                                    tableInsertedRows += currentBatchCount;
+                                    totalInsertedRows += currentBatchCount;
+                                    rowsSinceLastLog += currentBatchCount;
+
+                                    if (logInterval > 0 && rowsSinceLastLog >= logInterval && tableInsertedRows < rows.Count)
+                                    {
+                                        Console.WriteLine($"  -> {destTable}: {tableInsertedRows}/{rows.Count} rows copied (Total: {totalInsertedRows})");
+                                        Logger.Info($"{destTable}: {tableInsertedRows}/{rows.Count} rows copied (Total: {totalInsertedRows})");
+                                        rowsSinceLastLog = 0;
+                                    }
+                                }
+                                catch (Exception ex)
+                                {
+                                    Logger.Error(
+                                        $"Failed bulk inserting batch [{batchStartIndex}..{rowIndex}] ({currentBatchCount} rows) into {destTable} (Table rows copied so far: {tableInsertedRows}).",
+                                        ex);
+                                    throw new InvalidOperationException(
+                                        $"Failed bulk inserting batch [{batchStartIndex}..{rowIndex}] into {destTable} | Error: {ex.Message}",
+                                        ex);
+                                }
+
+                                batchTable.Clear();
+                                batchStartIndex = rowIndex + 1;
                             }
                         }
-                        catch (Exception ex)
-                        {
-                            Logger.Error($"Failed inserting into {destTable} at row index {rowIndex} (Table rows copied so far: {tableInsertedRows}).", ex);
-                            throw new InvalidOperationException(
-                                $"Failed inserting into {destTable} at row index {rowIndex}. SQL: {insertSql} | Error: {ex.Message}", ex);
-                        }
                     }
-
-                    if (hasIdentityColumn)
+                    else
                     {
-                        ExecuteNonQueryCommand(connection, transaction, $"SET IDENTITY_INSERT {destTable} OFF;");
+                        string insertSql = BuildInsertSql(provider, destTable, columns);
+
+                        using DbCommand cmd = connection.CreateCommand();
+                        cmd.Transaction = transaction;
+                        cmd.CommandText = insertSql;
+                        cmd.CommandType = CommandType.Text;
+
+                        var parameters = new DbParameter[columns.Count];
+                        for (int i = 0; i < columns.Count; i++)
+                        {
+                            DbParameter param = cmd.CreateParameter();
+                            param.ParameterName = $"@p{i}";
+                            cmd.Parameters.Add(param);
+                            parameters[i] = param;
+                        }
+
+                        int batchCount = 0;
+                        int batchStartIndex = 0;
+
+                        for (int rowIndex = 0; rowIndex < rows.Count; rowIndex++)
+                        {
+                            var row = rows[rowIndex];
+
+                            for (int i = 0; i < columns.Count; i++)
+                            {
+                                destinationTypes.TryGetValue(columns[i], out string? destinationType);
+                                object? dbValue = row.TryGetValue(columns[i], out JsonElement elem)
+                                    ? ConvertJsonElement(elem, provider, destinationType)
+                                    : DBNull.Value;
+
+                                parameters[i].ResetDbType();
+                                parameters[i].Value = dbValue ?? DBNull.Value;
+                            }
+
+                            try
+                            {
+                                int affected = cmd.ExecuteNonQuery();
+                                tableInsertedRows += affected;
+                                totalInsertedRows += affected;
+                                rowsSinceLastLog += affected;
+                                batchCount++;
+
+                                if (batchCount >= effectiveBatchSize || rowIndex == rows.Count - 1)
+                                {
+                                    if (logInterval > 0 && rowsSinceLastLog >= logInterval && tableInsertedRows < rows.Count)
+                                    {
+                                        Console.WriteLine($"  -> {destTable}: {tableInsertedRows}/{rows.Count} rows copied (Total: {totalInsertedRows})");
+                                        Logger.Info($"{destTable}: {tableInsertedRows}/{rows.Count} rows copied (Total: {totalInsertedRows})");
+                                        rowsSinceLastLog = 0;
+                                    }
+
+                                    batchCount = 0;
+                                    batchStartIndex = rowIndex + 1;
+                                }
+                            }
+                            catch (Exception ex)
+                            {
+                                Logger.Error(
+                                    $"Failed inserting into {destTable} at row index {rowIndex} in batch starting at {batchStartIndex} (Table rows copied so far: {tableInsertedRows}).",
+                                    ex);
+                                throw new InvalidOperationException(
+                                    $"Failed inserting into {destTable} at row index {rowIndex}. SQL: {insertSql} | Error: {ex.Message}",
+                                    ex);
+                            }
+                        }
                     }
 
                     Console.WriteLine($"[Table {blockIndex + 1}/{tableBlocks.Count}] Completed {destTable}: {tableInsertedRows}/{rows.Count} rows copied (Total: {totalInsertedRows}).");
@@ -419,6 +514,49 @@ internal static class Program
         }
     }
 
+    private static int DeleteAllRows(DbConnection connection, DbTransaction transaction, string formattedTableName)
+    {
+        using DbCommand deleteCmd = connection.CreateCommand();
+        deleteCmd.Transaction = transaction;
+        deleteCmd.CommandText = $"DELETE FROM {formattedTableName};";
+        deleteCmd.CommandType = CommandType.Text;
+        deleteCmd.CommandTimeout = 0;
+        return deleteCmd.ExecuteNonQuery();
+    }
+
+    private static int ResolveBatchSize(int? overrideBatchSize)
+    {
+        if (overrideBatchSize.HasValue && overrideBatchSize.Value > 0)
+            return overrideBatchSize.Value;
+
+        try
+        {
+            IConfiguration config = new ConfigurationBuilder()
+                .SetBasePath(AppContext.BaseDirectory)
+                .AddJsonFile("appsettings.json", optional: true, reloadOnChange: false)
+                .Build();
+
+            if (int.TryParse(config["BatchSize"], out int configuredBatchSize) && configuredBatchSize > 0)
+                return configuredBatchSize;
+        }
+        catch (Exception ex)
+        {
+            Logger.Warn($"Could not read BatchSize from appsettings.json; falling back to 5000. Reason: {ex.Message}");
+        }
+
+        return 5000;
+    }
+
+    private static DataTable CreateBatchDataTable(string tableName, List<string> columns)
+    {
+        var table = new DataTable(tableName);
+        foreach (string col in columns)
+        {
+            table.Columns.Add(col, typeof(object));
+        }
+        return table;
+    }
+
     private static bool TableHasIdentityColumn(DbConnection connection, DbTransaction transaction, string rawTableName)
     {
         using DbCommand cmd = connection.CreateCommand();
@@ -435,6 +573,62 @@ internal static class Program
         cmd.Parameters.Add(param);
 
         return Convert.ToInt32(cmd.ExecuteScalar()) > 0;
+    }
+
+    private static Dictionary<string, string> GetDestinationColumnTypes(
+        DbConnection connection,
+        DbTransaction transaction,
+        DbProvider provider,
+        string rawTableName)
+    {
+        var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        using DbCommand command = connection.CreateCommand();
+        command.Transaction = transaction;
+
+        if (provider == DbProvider.SqlServer)
+        {
+            command.CommandText = @"
+                SELECT c.name, TYPE_NAME(c.user_type_id)
+                FROM sys.columns c
+                WHERE c.object_id = OBJECT_ID(@TableName);";
+
+            DbParameter tableParameter = command.CreateParameter();
+            tableParameter.ParameterName = "@TableName";
+            tableParameter.Value = rawTableName;
+            command.Parameters.Add(tableParameter);
+        }
+        else
+        {
+            string normalized = rawTableName.Replace("[", "").Replace("]", "").Replace("\"", "").Trim();
+            string[] parts = normalized.Split('.', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            string tableSchema = parts.Length > 1 ? parts[^2] : "public";
+            string tableName = parts[^1];
+
+            command.CommandText = @"
+                SELECT column_name, data_type
+                FROM information_schema.columns
+                WHERE table_schema = @SchemaName
+                  AND table_name = @TableName;";
+
+            DbParameter schemaParameter = command.CreateParameter();
+            schemaParameter.ParameterName = "@SchemaName";
+            schemaParameter.Value = tableSchema;
+            command.Parameters.Add(schemaParameter);
+
+            DbParameter tableParameter = command.CreateParameter();
+            tableParameter.ParameterName = "@TableName";
+            tableParameter.Value = tableName;
+            command.Parameters.Add(tableParameter);
+        }
+
+        using DbDataReader reader = command.ExecuteReader();
+        while (reader.Read())
+        {
+            result[reader.GetString(0)] = reader.GetString(1);
+        }
+
+        return result;
     }
 
     private static void ExecuteNonQueryCommand(DbConnection connection, DbTransaction transaction, string sql)
@@ -480,7 +674,7 @@ internal static class Program
         return $"INSERT INTO {destTable} ({colList}) VALUES ({paramList});";
     }
 
-    private static object? ConvertJsonElement(JsonElement element, DbProvider provider)
+    private static object? ConvertJsonElement(JsonElement element, DbProvider provider, string? destinationType = null)
     {
         if (element.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined)
             return DBNull.Value;
@@ -504,6 +698,15 @@ internal static class Program
             string? str = element.GetString();
             if (str == null)
                 return DBNull.Value;
+
+            string normalizedDestinationType = destinationType?.Trim().ToLowerInvariant() ?? string.Empty;
+
+            bool isTextDestination = normalizedDestinationType is
+                "varchar" or "nvarchar" or "char" or "nchar" or "text" or "ntext" or
+                "character varying" or "character" or "citext";
+
+            if (isTextDestination)
+                return str;
 
             if (Guid.TryParse(str, out Guid guidVal))
                 return guidVal;
