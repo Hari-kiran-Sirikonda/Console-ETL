@@ -45,15 +45,15 @@ internal static class Program
             Logger.Info($"Pipeline Direction: {sourceProvider} -> {destProvider}");
 
             string completeSourceText = ReadQuery("source.sql");
-            string completeDestText = ReadQuery("dest.sql");
-
             string[] sourceItems = SplitAndTrim(completeSourceText);
-            string[] destItems = SplitAndTrim(completeDestText);
-
-            ValidatePairs(sourceItems, destItems, totalPairs);
 
             if (!isProcedure)
             {
+                string completeDestText = ReadQuery("dest.sql");
+                string[] destItems = SplitAndTrim(completeDestText);
+
+                ValidatePairs(sourceItems, destItems, totalPairs);
+
                 for (int i = 0; i < totalPairs; i++)
                 {
                     Console.WriteLine($"-- Starting Query Operation on Pair {i + 1}");
@@ -77,10 +77,12 @@ internal static class Program
                 Console.WriteLine("-- Entered the Procedure Block..!");
                 Logger.Info("Entered the Procedure Block.");
 
+                if (sourceItems.Length != totalPairs)
+                    throw new InvalidOperationException($"The Source SQL file has {sourceItems.Length} items, expected {totalPairs}.");
+
                 for (int i = 0; i < totalPairs; i++)
                 {
                     string sourceScript = sourceItems[i];
-                    string destScript = destItems[i];
 
                     Console.WriteLine($"-- Starting Procedure Operation on Pair {i + 1}");
                     Logger.Info($"Starting Procedure Operation on Pair {i + 1}");
@@ -88,10 +90,9 @@ internal static class Program
                     string jsonResult = ExecuteSourceScriptAsJsonConfigTables(sourceProvider, sourceConnectionString, sourceScript);
                     Logger.Info($"Serialized JSON payload for Pair {i + 1}: {jsonResult}");
 
-                    //int processedCount = ExecuteDestinationJsonScript(destProvider, destinationConnectionString, destScript, jsonResult);
-
-                    //Console.WriteLine($"-- Successfully processed {processedCount} records for Pair {i + 1}");
-                    //Logger.Info($"Successfully processed {processedCount} records for Pair {i + 1}");
+                    int totalInsertedRows = ExecuteDestinationJsonInsertsConfigTables(destProvider, destinationConnectionString, jsonResult);
+                    Logger.Info($"Total Inserted Rows : {totalInsertedRows}");
+                    Console.WriteLine($"Total Inserted Rows : {totalInsertedRows}");
                 }
             }
 
@@ -131,7 +132,7 @@ internal static class Program
         Logger.Info($"Total Pairs Validated: {totalPairs}");
     }
 
-    //This will return only array of arrays.
+    // Returns only array of arrays.
     public static string ExecuteSourceScriptAsJson(DbProvider provider, string connectionString, string sqlScript)
     {
         if (string.IsNullOrWhiteSpace(connectionString))
@@ -144,7 +145,6 @@ internal static class Program
             ? StripSqlServerGoStatements(sqlScript)
             : sqlScript.Trim();
 
-        // Global array holding N result-set arrays
         var allResultSets = new List<List<Dictionary<string, object?>>>();
 
         using DbConnection connection = CreateConnection(provider, connectionString);
@@ -160,7 +160,6 @@ internal static class Program
             if (reader.FieldCount == 0)
                 continue;
 
-            // Individual array for the current table/result set
             var currentTableRows = new List<Dictionary<string, object?>>();
 
             while (reader.Read())
@@ -185,7 +184,7 @@ internal static class Program
         return JsonSerializer.Serialize(allResultSets);
     }
 
-    //This is for Configuration tables returns the array of dictionaries.
+    // Returns array of single-key dictionaries: [ { "destTableName1": [rows] }, { "destTableName2": [rows] } ]
     public static string ExecuteSourceScriptAsJsonConfigTables(DbProvider provider, string connectionString, string sqlScript)
     {
         if (string.IsNullOrWhiteSpace(connectionString))
@@ -198,7 +197,6 @@ internal static class Program
             ? StripSqlServerGoStatements(sqlScript)
             : sqlScript.Trim();
 
-        // Outer array holding N objects, each structured as { "destTableName": [rows] }
         var allResultSets = new List<Dictionary<string, List<Dictionary<string, object?>>>>();
 
         using DbConnection connection = CreateConnection(provider, connectionString);
@@ -209,51 +207,64 @@ internal static class Program
         connection.Open();
         using DbDataReader reader = command.ExecuteReader();
 
-        int unknownTableIndex = 1;
+        int resultSetIndex = 0;
 
         do
         {
             if (reader.FieldCount == 0)
                 continue;
 
+            resultSetIndex++;
             var currentTableRows = new List<Dictionary<string, object?>>();
             string? destTableName = null;
 
+            int tableNameOrdinal = -1;
+            for (int i = 0; i < reader.FieldCount; i++)
+            {
+                if (string.Equals(reader.GetName(i), "TableName", StringComparison.OrdinalIgnoreCase))
+                {
+                    tableNameOrdinal = i;
+                    break;
+                }
+            }
+
+            if (tableNameOrdinal == -1)
+                throw new InvalidOperationException($"Result set #{resultSetIndex} is missing the required 'TableName' column.");
+
             while (reader.Read())
             {
-                var row = new Dictionary<string, object?>(reader.FieldCount);
+                if (destTableName == null && !reader.IsDBNull(tableNameOrdinal))
+                {
+                    destTableName = reader.GetValue(tableNameOrdinal)?.ToString()?.Trim();
+                }
+
+                var row = new Dictionary<string, object?>(reader.FieldCount - 1);
 
                 for (int i = 0; i < reader.FieldCount; i++)
                 {
-                    string colName = reader.GetName(i);
-
-                    if (string.Equals(colName, "TableName", StringComparison.OrdinalIgnoreCase))
-                    {
-                        if (destTableName == null && !reader.IsDBNull(i))
-                        {
-                            destTableName = reader.GetValue(i)?.ToString();
-                        }
+                    if (i == tableNameOrdinal)
                         continue;
-                    }
 
                     object? val = reader.IsDBNull(i) ? null : reader.GetValue(i);
                     if (val is DateTime dt && dt.TimeOfDay == TimeSpan.Zero)
                     {
                         val = dt.ToString("yyyy-MM-dd");
                     }
-                    row[colName] = val;
+                    row[reader.GetName(i)] = val;
                 }
 
                 currentTableRows.Add(row);
             }
 
-            string key = !string.IsNullOrWhiteSpace(destTableName)
-                ? destTableName
-                : $"Table_{unknownTableIndex++}";
+            if (currentTableRows.Count == 0)
+                continue;
+
+            if (string.IsNullOrWhiteSpace(destTableName))
+                throw new InvalidOperationException($"Result set #{resultSetIndex} returned {currentTableRows.Count} rows, but 'TableName' was NULL or empty.");
 
             allResultSets.Add(new Dictionary<string, List<Dictionary<string, object?>>>
             {
-                [key] = currentTableRows
+                [destTableName] = currentTableRows
             });
 
         } while (reader.NextResult());
@@ -261,7 +272,11 @@ internal static class Program
         return JsonSerializer.Serialize(allResultSets);
     }
 
-    public static int ExecuteDestinationJsonInsertsConfigTables(DbProvider provider, string connectionString, string jsonPayload)
+    public static int ExecuteDestinationJsonInsertsConfigTables(
+    DbProvider provider,
+    string connectionString,
+    string jsonPayload,
+    int logInterval = 500)
     {
         if (string.IsNullOrWhiteSpace(connectionString))
             throw new ArgumentException("Connection string cannot be empty.", nameof(connectionString));
@@ -282,8 +297,10 @@ internal static class Program
 
         try
         {
-            foreach (var block in tableBlocks)
+            for (int blockIndex = 0; blockIndex < tableBlocks.Count; blockIndex++)
             {
+                var block = tableBlocks[blockIndex];
+
                 foreach (var (rawTableName, rows) in block)
                 {
                     if (string.IsNullOrWhiteSpace(rawTableName) || rows == null || rows.Count == 0)
@@ -291,7 +308,6 @@ internal static class Program
 
                     string destTable = FormatTableName(provider, rawTableName);
 
-                    // Collect distinct column names across rows in order of appearance
                     var columns = new List<string>();
                     var seenColumns = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
@@ -309,46 +325,129 @@ internal static class Program
                     if (columns.Count == 0)
                         continue;
 
+                    Console.WriteLine($"[Table {blockIndex + 1}/{tableBlocks.Count}] Starting {destTable} ({rows.Count} rows)...");
+                    Logger.Info($"[Table {blockIndex + 1}/{tableBlocks.Count}] Starting {destTable} ({rows.Count} rows)...");
+
+                    bool hasIdentityColumn = false;
+                    if (provider == DbProvider.SqlServer)
+                    {
+                        hasIdentityColumn = TableHasIdentityColumn(connection, transaction, rawTableName);
+                        if (hasIdentityColumn)
+                        {
+                            ExecuteNonQueryCommand(connection, transaction, $"SET IDENTITY_INSERT {destTable} ON;");
+                        }
+                    }
+
                     string insertSql = BuildInsertSql(provider, destTable, columns);
 
-                    foreach (var row in rows)
+                    using DbCommand cmd = connection.CreateCommand();
+                    cmd.Transaction = transaction;
+                    cmd.CommandText = insertSql;
+                    cmd.CommandType = CommandType.Text;
+
+                    var parameters = new DbParameter[columns.Count];
+                    for (int i = 0; i < columns.Count; i++)
                     {
-                        using DbCommand cmd = connection.CreateCommand();
-                        cmd.Transaction = transaction;
-                        cmd.CommandText = insertSql;
-                        cmd.CommandType = CommandType.Text;
+                        DbParameter param = cmd.CreateParameter();
+                        param.ParameterName = $"@p{i}";
+                        cmd.Parameters.Add(param);
+                        parameters[i] = param;
+                    }
+
+                    int tableInsertedRows = 0;
+
+                    for (int rowIndex = 0; rowIndex < rows.Count; rowIndex++)
+                    {
+                        var row = rows[rowIndex];
 
                         for (int i = 0; i < columns.Count; i++)
                         {
-                            string colName = columns[i];
-                            object? dbValue = row.TryGetValue(colName, out JsonElement elem)
-                                ? ConvertJsonElement(elem)
+                            object? dbValue = row.TryGetValue(columns[i], out JsonElement elem)
+                                ? ConvertJsonElement(elem, provider)
                                 : DBNull.Value;
 
-                            DbParameter param = cmd.CreateParameter();
-                            param.ParameterName = provider == DbProvider.Postgres ? $"@p{i}" : $"@p{i}";
-                            param.Value = dbValue ?? DBNull.Value;
-                            cmd.Parameters.Add(param);
+                            parameters[i].ResetDbType();
+                            parameters[i].Value = dbValue ?? DBNull.Value;
                         }
 
-                        totalInsertedRows += cmd.ExecuteNonQuery();
+                        try
+                        {
+                            int affected = cmd.ExecuteNonQuery();
+                            tableInsertedRows += affected;
+                            totalInsertedRows += affected;
+
+                            if (logInterval > 0 && tableInsertedRows % logInterval == 0 && tableInsertedRows < rows.Count)
+                            {
+                                Console.WriteLine($"  -> {destTable}: {tableInsertedRows}/{rows.Count} rows copied (Total: {totalInsertedRows})");
+                                Logger.Info($"{destTable}: {tableInsertedRows}/{rows.Count} rows copied (Total: {totalInsertedRows})");
+                            }
+                        }
+                        catch (Exception ex)
+                        {
+                            Logger.Error($"Failed inserting into {destTable} at row index {rowIndex} (Table rows copied so far: {tableInsertedRows}).", ex);
+                            throw new InvalidOperationException(
+                                $"Failed inserting into {destTable} at row index {rowIndex}. SQL: {insertSql} | Error: {ex.Message}", ex);
+                        }
                     }
+
+                    if (hasIdentityColumn)
+                    {
+                        ExecuteNonQueryCommand(connection, transaction, $"SET IDENTITY_INSERT {destTable} OFF;");
+                    }
+
+                    Console.WriteLine($"[Table {blockIndex + 1}/{tableBlocks.Count}] Completed {destTable}: {tableInsertedRows}/{rows.Count} rows copied (Total: {totalInsertedRows}).");
+                    Logger.Info($"[Table {blockIndex + 1}/{tableBlocks.Count}] Completed {destTable}: {tableInsertedRows}/{rows.Count} rows copied (Total: {totalInsertedRows}).");
                 }
             }
 
             transaction.Commit();
+            Logger.Info($"Transaction committed. Total rows copied across all tables: {totalInsertedRows}.");
             return totalInsertedRows;
         }
         catch
         {
-            transaction.Rollback();
+            try
+            {
+                transaction.Rollback();
+                Logger.Warn("Transaction rolled back due to an error.");
+            }
+            catch
+            {
+                // Preserve the original insert exception if rollback also fails
+            }
             throw;
         }
     }
 
+    private static bool TableHasIdentityColumn(DbConnection connection, DbTransaction transaction, string rawTableName)
+    {
+        using DbCommand cmd = connection.CreateCommand();
+        cmd.Transaction = transaction;
+        cmd.CommandText = @"
+            SELECT COUNT(1)
+            FROM sys.columns
+            WHERE object_id = OBJECT_ID(@TableName)
+              AND is_identity = 1;";
+
+        DbParameter param = cmd.CreateParameter();
+        param.ParameterName = "@TableName";
+        param.Value = rawTableName;
+        cmd.Parameters.Add(param);
+
+        return Convert.ToInt32(cmd.ExecuteScalar()) > 0;
+    }
+
+    private static void ExecuteNonQueryCommand(DbConnection connection, DbTransaction transaction, string sql)
+    {
+        using DbCommand cmd = connection.CreateCommand();
+        cmd.Transaction = transaction;
+        cmd.CommandText = sql;
+        cmd.CommandType = CommandType.Text;
+        cmd.ExecuteNonQuery();
+    }
+
     private static string FormatTableName(DbProvider provider, string rawTableName)
     {
-        // Strip optional square brackets so "adm.[User]" becomes "adm.User"
         string normalized = rawTableName.Replace("[", "").Replace("]", "").Trim();
         string[] parts = normalized.Split('.', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
@@ -381,25 +480,47 @@ internal static class Program
         return $"INSERT INTO {destTable} ({colList}) VALUES ({paramList});";
     }
 
-    private static object? ConvertJsonElement(JsonElement element)
+    private static object? ConvertJsonElement(JsonElement element, DbProvider provider)
     {
-        return element.ValueKind switch
+        if (element.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined)
+            return DBNull.Value;
+
+        if (element.ValueKind == JsonValueKind.True)
+            return true;
+
+        if (element.ValueKind == JsonValueKind.False)
+            return false;
+
+        if (element.ValueKind == JsonValueKind.Number)
         {
-            JsonValueKind.Null or JsonValueKind.Undefined => DBNull.Value,
-            JsonValueKind.True => true,
-            JsonValueKind.False => false,
-            JsonValueKind.Number when element.TryGetInt32(out int i32) => i32,
-            JsonValueKind.Number when element.TryGetInt64(out long i64) => i64,
-            JsonValueKind.Number when element.TryGetDecimal(out decimal dec) => dec,
-            JsonValueKind.Number => element.GetDouble(),
-            JsonValueKind.String when DateTime.TryParse(
-                element.GetString(),
-                CultureInfo.InvariantCulture,
-                DateTimeStyles.RoundtripKind,
-                out DateTime dt) => dt,
-            JsonValueKind.String => element.GetString(),
-            _ => element.GetRawText()
-        };
+            if (element.TryGetInt32(out int i32)) return i32;
+            if (element.TryGetInt64(out long i64)) return i64;
+            if (element.TryGetDecimal(out decimal dec)) return dec;
+            return element.GetDouble();
+        }
+
+        if (element.ValueKind == JsonValueKind.String)
+        {
+            string? str = element.GetString();
+            if (str == null)
+                return DBNull.Value;
+
+            if (Guid.TryParse(str, out Guid guidVal))
+                return guidVal;
+
+            if (DateTime.TryParse(str, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out DateTime dt))
+            {
+                if (provider == DbProvider.Postgres && dt.Kind == DateTimeKind.Unspecified)
+                {
+                    return DateTime.SpecifyKind(dt, DateTimeKind.Utc);
+                }
+                return dt;
+            }
+
+            return str;
+        }
+
+        return element.GetRawText();
     }
 
     public static int ExecuteDestinationJsonScript(
@@ -476,7 +597,6 @@ internal static class Program
         }
         else if (provider == DbProvider.SqlServer)
         {
-            // Only bind @JsonData if it is used in the script and NOT already declared via T-SQL DECLARE
             bool usesJsonData = Regex.IsMatch(query, @"@JsonData\b", RegexOptions.IgnoreCase);
             bool declaresJsonData = Regex.IsMatch(query, @"\bDECLARE\s+@JsonData\b", RegexOptions.IgnoreCase);
 
@@ -488,7 +608,6 @@ internal static class Program
                 });
             }
 
-            // If @startTime is referenced in dest.sql without a T-SQL DECLARE, supply it automatically
             bool usesStartTime = Regex.IsMatch(query, @"@startTime\b", RegexOptions.IgnoreCase);
             bool declaresStartTime = Regex.IsMatch(query, @"\bDECLARE\s+@startTime\b", RegexOptions.IgnoreCase);
 
