@@ -32,4 +32,10 @@
     </None>
   </ItemGroup>
 
+  <ItemGroup>
+    <Reference Include="ClassLibrary1">
+      <HintPath>..\ConsoleApp3\mydll\ClassLibrary1.dll</HintPath>
+    </Reference>
+  </ItemGroup>
+
 </Project>

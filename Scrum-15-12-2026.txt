@@ -1,0 +1,46 @@
+Yesturday, I worked on developing the .Net tool for executing ETLs
+The Development is coomplete and under testing.
+
+Modes of Operaiton :
+The project can be operated in two types, one with the raw queries and other by using the procedure names.
+The Mode of operation is completely configurable.
+
+Input Security : 
+The Procedure names and queries are taken as input from another project reference through dll's.
+This is a very secure approach for hiding the query details.
+All the queries and procedure names are encapsulated into a seperate class inside another project.
+From There we are referencing the dll into our main project.
+Dll's can't be read that much easily. So, all the queries that we are executing are completely hidden in the backend
+After deployement, the user only have the access for configuring the mode of operation is the task is done.
+
+Batch wise Insert : 
+I have followed the batchwise inserting approach in this project.
+This will upload the data in batches.
+Again the batch size is configurable. If we want, we can increase or decrease according to the input size.
+
+Maintains Flow :
+The Application first execute the procedure to update the configuration table's data.
+while inserting, all the data will be deleted and the new data will be inserted into the database.
+Only after ensuring that all the tables have been taken to the destination, then only the application will commit the changes.
+If there is a problem with the last cell in the last table in configuration tables also the application will throw the exception and will not commit the changes.
+Entire configuration tables changes are considered as a single transaction.
+
+ETL Pairs : 
+The application will start the ETLs execution only after the completion of configuration tables.
+Each Source and destination procedures are considered as one pair.
+Each pair is executed as a seperate transaction.
+
+Log Files:
+The application has the log files feature from which we can monitor the application's execution in detail.
+Every Single execution is cleanly printed in the log files.
+So that we can easily find out the error.
+
+Modular Approach :
+The Project uses modular approach where the complete functionality is divided into appropriate methods by which we can achieve code reusability.
+
+Cross DB Connection : 
+The Application can connect to two different databases while running using the appropriate connection strings.
+
+Database Providers:
+The application supports two database providers those are sql and postgres. 
+That means it can operate in all 4 directions. sql to postgres, sql to sql, postgres to postgres, postgres to sql.

@@ -10,6 +10,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using ClassLibrary1;
 
 namespace SqlAgentManager;
 
@@ -30,6 +31,7 @@ internal static class Program
         try
         {
             IConfiguration settings = LoadSettings();
+            Class1 obj = new Class1();
             ConfigureLogging(settings);
 
             string sourceConnectionString = GetRequiredSetting(settings, "ConnectionStrings:Source");
@@ -44,14 +46,13 @@ internal static class Program
             Console.WriteLine($"-- Pipeline Direction: {sourceProvider} -> {destProvider}");
             Logger.Info($"Pipeline Direction: {sourceProvider} -> {destProvider}");
 
-            string completeSourceText = ReadQuery("source.sql");
-            string[] sourceItems = SplitAndTrim(completeSourceText);
+            string configurationSourceQuery = obj.configurationSourceSql;
+            string[] sourceItems = obj.sourceQueriesList;
+            string[] destItems = obj.destinationQueriesList;
 
             if (!isProcedure)
             {
-                string completeDestText = ReadQuery("dest.sql");
-                string[] destItems = SplitAndTrim(completeDestText);
-
+                //IsProcedure = false
                 ValidatePairs(sourceItems, destItems, totalPairs);
 
                 for (int i = 0; i < totalPairs; i++)
@@ -74,25 +75,44 @@ internal static class Program
             }
             else
             {
+                //IsProcedure = true
                 Console.WriteLine("-- Entered the Procedure Block..!");
                 Logger.Info("Entered the Procedure Block.");
 
-                if (sourceItems.Length != totalPairs)
-                    throw new InvalidOperationException($"The Source SQL file has {sourceItems.Length} items, expected {totalPairs}.");
+                Console.WriteLine("Executing the Configuration Table's ETL.");
+                Logger.Info("Executing the Configuration Table's ETL.");
+                string jsonResult = ExecuteSourceScriptAsJsonConfigTables(sourceProvider, sourceConnectionString, configurationSourceQuery);
+                Logger.Info($"Read the data for Configuration ETL : {jsonResult}");
+                Console.WriteLine($"Read the data for Configuration ETL");
+
+                int totalInsertedRows = ExecuteDestinationJsonInsertsConfigTables(destProvider, destinationConnectionString, jsonResult);
+                Logger.Info($"Total Inserted Rows : {totalInsertedRows}");
+                Console.WriteLine($"Total Inserted Rows : {totalInsertedRows}");
+
+                if ((sourceItems.Length != totalPairs) || (destItems.Length != totalPairs))
+                    throw new InvalidOperationException($"The Source and Total ETLs count mistached, expected {totalPairs} pairs.");
 
                 for (int i = 0; i < totalPairs; i++)
                 {
-                    string sourceScript = sourceItems[i];
-
                     Console.WriteLine($"-- Starting Procedure Operation on Pair {i + 1}");
                     Logger.Info($"Starting Procedure Operation on Pair {i + 1}");
+                    
+                    string sourceScript = sourceItems[i];
+                    string destScript = sourceItems[i];
 
-                    string jsonResult = ExecuteSourceScriptAsJsonConfigTables(sourceProvider, sourceConnectionString, sourceScript);
-                    Logger.Info($"Serialized JSON payload for Pair {i + 1}: {jsonResult}");
+                    if (i == 1)
+                    {
+                        Logger.Info("Started Executing the ETLs.");
+                        Console.WriteLine("Started Executing the ETLs.");
+                    }
 
-                    int totalInsertedRows = ExecuteDestinationJsonInsertsConfigTables(destProvider, destinationConnectionString, jsonResult);
-                    Logger.Info($"Total Inserted Rows : {totalInsertedRows}");
-                    Console.WriteLine($"Total Inserted Rows : {totalInsertedRows}");
+                    string result = ExecuteSourceScriptAsJson(sourceProvider, sourceConnectionString, sourceScript);
+                    Logger.Info($"Read data from the source source script {i+1}.");
+                    Console.WriteLine($"Read data from the source source script {i+1}.");
+
+                    ExecuteDestinationJsonScript(destProvider, destinationConnectionString, destScript, result);
+                    Logger.Info($"Inserted the pair {i+1}'s data into the destination Table.");
+                    Console.WriteLine($"Inserted the pair {i+1}'s data into the destination Table.");
                 }
             }
 
