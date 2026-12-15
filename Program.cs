@@ -79,15 +79,15 @@ internal static class Program
                 Console.WriteLine("-- Entered the Procedure Block..!");
                 Logger.Info("Entered the Procedure Block.");
 
-                Console.WriteLine("Executing the Configuration Table's ETL.");
-                Logger.Info("Executing the Configuration Table's ETL.");
-                string jsonResult = ExecuteSourceScriptAsJsonConfigTables(sourceProvider, sourceConnectionString, configurationSourceQuery);
-                Logger.Info($"Read the data for Configuration ETL : {jsonResult}");
-                Console.WriteLine($"Read the data for Configuration ETL");
+                //Console.WriteLine("Executing the Configuration Table's ETL.");
+                //Logger.Info("Executing the Configuration Table's ETL.");
+                //string jsonResult = ExecuteSourceScriptAsJsonConfigTables(sourceProvider, sourceConnectionString, configurationSourceQuery);
+                //Logger.Info($"Read the data for Configuration ETL : {jsonResult}");
+                //Console.WriteLine($"Read the data for Configuration ETL");
 
-                int totalInsertedRows = ExecuteDestinationJsonInsertsConfigTables(destProvider, destinationConnectionString, jsonResult);
-                Logger.Info($"Total Inserted Rows : {totalInsertedRows}");
-                Console.WriteLine($"Total Inserted Rows : {totalInsertedRows}");
+                //int totalInsertedRows = ExecuteDestinationJsonInsertsConfigTables(destProvider, destinationConnectionString, jsonResult);
+                //Logger.Info($"Total Inserted Rows : {totalInsertedRows}");
+                //Console.WriteLine($"Total Inserted Rows : {totalInsertedRows}");
 
                 if ((sourceItems.Length != totalPairs) || (destItems.Length != totalPairs))
                     throw new InvalidOperationException($"The Source and Total ETLs count mistached, expected {totalPairs} pairs.");
@@ -98,7 +98,7 @@ internal static class Program
                     Logger.Info($"Starting Procedure Operation on Pair {i + 1}");
                     
                     string sourceScript = sourceItems[i];
-                    string destScript = sourceItems[i];
+                    string destScript = destItems[i];
 
                     if (i == 1)
                     {
@@ -108,6 +108,7 @@ internal static class Program
 
                     string result = ExecuteSourceScriptAsJson(sourceProvider, sourceConnectionString, sourceScript);
                     Logger.Info($"Read data from the source source script {i+1}.");
+                    Logger.Info($"Json Result : {result}");
                     Console.WriteLine($"Read data from the source source script {i+1}.");
 
                     ExecuteDestinationJsonScript(destProvider, destinationConnectionString, destScript, result);
