@@ -85,24 +85,43 @@ internal static class Program
                 totalPairsInserted = 0;
                 totalPairsFailed = 0;
 
-                //Console.WriteLine("Executing the Configuration Table's ETL.");
-                //Logger.Info("Executing the Configuration Table's ETL.");
-                //string jsonResult = ExecuteSourceScriptAsJsonConfigTables(sourceProvider, sourceConnectionString, configurationSourceQuery);
-                //Logger.Info($"Read the data for Configuration ETL : {jsonResult}");
-                //Console.WriteLine($"Read the data for Configuration ETL");
+                Console.WriteLine("Executing the Configuration Table's ETL.");
+                Logger.Info("Executing the Configuration Table's ETL.");
 
-                //int totalInsertedRows = ExecuteDestinationJsonInsertsConfigTables(destProvider, destinationConnectionString, jsonResult);
-                //Logger.Info($"Total Inserted Rows : {totalInsertedRows}");
-                //Console.WriteLine($"Total Inserted Rows : {totalInsertedRows}");
+                var configWatch = Stopwatch.StartNew();
+                string jsonResult = ExecuteSourceScriptAsJsonConfigTables(sourceProvider, sourceConnectionString, configurationSourceQuery);
+                Logger.Info($"Read the data for Configuration ETL : {jsonResult}");
+                Console.WriteLine($"Read the data for Configuration ETL");
 
-                //if ((sourceItems.Length != totalPairs) || (destItems.Length != totalPairs))
-                //    throw new InvalidOperationException($"The Source and Total ETLs count mistached, expected {totalPairs} pairs.");
+                int totalInsertedRows = ExecuteDestinationJsonInsertsConfigTables(destProvider, destinationConnectionString, jsonResult);
+                Logger.Info($"Total Inserted Rows : {totalInsertedRows}");
+                Console.WriteLine($"Total Inserted Rows : {totalInsertedRows}");
+
+                configWatch.Stop();
+                long timeTakenConfigMs = configWatch.ElapsedMilliseconds;
+
+                WriteAudit(
+                        connectionString: auditConnectionString,
+                        executionMode: "ProcedureJson",
+                        sourceProvider: sourceProvider.ToString(),
+                        destinationProvider: destProvider.ToString(),
+                        status: "Succeeded",
+                        message: $"Inserted Configurations successfully.",
+                        pairIndex: 0,
+                        pairTotal: sourceItems.Length,
+                        batchSize: batchSize,
+                        durationMs: timeTakenConfigMs,
+                        sourceCommandPreview: configurationSourceQuery,
+                        payloadSizeBytes: System.Text.Encoding.UTF8.GetByteCount(jsonResult ?? string.Empty));
+
+                if ((sourceItems.Length != totalPairs) || (destItems.Length != totalPairs))
+                    throw new InvalidOperationException($"The Source and Total ETLs count mistached, expected {totalPairs} pairs.");
 
                 for (int i = 0; i < 5; i++)
                 {
                     Console.WriteLine($"-- Starting Procedure Operation on Pair {i + 1}");
                     Logger.Info($"Starting Procedure Operation on Pair {i + 1}");
-                    var sw = Stopwatch.StartNew();
+                    var ETLWatch = Stopwatch.StartNew();
 
                     string sourceScript = sourceItems[i];
                     string destScript = destItems[i];
@@ -118,8 +137,9 @@ internal static class Program
                         destinationConnectionString,
                         destScript,
                         result);
-                    sw.Stop();
-                    long timeTakenMs = sw.ElapsedMilliseconds;
+
+                    ETLWatch.Stop();
+                    long timeTakenETLMs = ETLWatch.ElapsedMilliseconds;
 
                     Console.WriteLine($"-- Inserted Pair {i + 1} successfully.");
                     Logger.Info($"Inserted Pair {i + 1} successfully.");
@@ -134,7 +154,7 @@ internal static class Program
                         pairIndex: i + 1,
                         pairTotal: sourceItems.Length,
                         batchSize: batchSize,
-                        durationMs: timeTakenMs,
+                        durationMs: timeTakenETLMs,
                         sourceCommandPreview: sourceScript,
                         destinationCommandPreview: destScript,
                         payloadSizeBytes: System.Text.Encoding.UTF8.GetByteCount(result ?? string.Empty));
