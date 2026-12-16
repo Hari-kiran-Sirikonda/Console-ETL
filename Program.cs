@@ -22,15 +22,18 @@ internal enum DbProvider
 
 internal static class Program
 {
+    private static IConfiguration settings = LoadSettings();
+    private static string auditConnectionString = GetRequiredSetting(settings, "ConnectionStrings:Audit");
     private static readonly ILog Logger = LogManager.GetLogger(typeof(Program));
     private static readonly string InputDirectory = Path.Combine(AppContext.BaseDirectory, "Input");
     private static readonly string CheckpointPath = Path.Combine(AppContext.BaseDirectory, "copy-checkpoint.json");
+    private static int totalPairsInserted = 0;
+    private static int totalPairsFailed = 0;
 
     private static void Main()
     {
         try
         {
-            IConfiguration settings = LoadSettings();
             Class1 obj = new Class1();
             ConfigureLogging(settings);
 
@@ -78,6 +81,8 @@ internal static class Program
                 //IsProcedure = true
                 Console.WriteLine("-- Entered the Procedure Block..!");
                 Logger.Info("Entered the Procedure Block.");
+                totalPairsInserted = 0;
+                totalPairsFailed = 0;
 
                 //Console.WriteLine("Executing the Configuration Table's ETL.");
                 //Logger.Info("Executing the Configuration Table's ETL.");
@@ -92,7 +97,7 @@ internal static class Program
                 //if ((sourceItems.Length != totalPairs) || (destItems.Length != totalPairs))
                 //    throw new InvalidOperationException($"The Source and Total ETLs count mistached, expected {totalPairs} pairs.");
 
-                for (int i = 4; i < 5; i++)
+                for (int i = 5; i < 6; i++)
                 {
                     Console.WriteLine($"-- Starting Procedure Operation on Pair {i + 1}");
                     Logger.Info($"Starting Procedure Operation on Pair {i + 1}");
@@ -114,6 +119,8 @@ internal static class Program
 
                     Console.WriteLine($"-- Inserted Pair {i + 1} successfully.");
                     Logger.Info($"Inserted Pair {i + 1} successfully.");
+                    totalPairsInserted += 1;
+                    writeAuditAsync("Inserted Pair 5", auditConnectionString);
                 }
             }
 
@@ -124,6 +131,8 @@ internal static class Program
         {
             Console.WriteLine($"[Error]: {ex.Message}");
             Logger.Error("Operation failed.", ex);
+            totalPairsFailed += 1;
+            writeAuditAsync($"{ex.Message}", auditConnectionString);
             Environment.ExitCode = 1;
         }
     }
@@ -1141,4 +1150,21 @@ internal static class Program
     }
 
     private sealed record CopyCheckpoint(int NextOffset);
+
+    private static void writeAuditAsync(string description, string connectionString)
+    {
+        string sql = @"
+            INSERT INTO audits (date, description)
+            VALUES (@date, @description);";
+
+        using var connection = new SqlConnection(connectionString);
+        connection.Open();
+
+        using var command = new SqlCommand(sql, connection);
+        command.Parameters.Add("@date", SqlDbType.DateTime).Value = DateTime.Now;
+        command.Parameters.Add("@description", SqlDbType.NVarChar, -1).Value = description;
+
+        int rowsAffected = command.ExecuteNonQuery();
+        Console.WriteLine($"{rowsAffected} audit row(s) inserted.");
+    }
 }
