@@ -97,7 +97,7 @@ internal static class Program
                 //if ((sourceItems.Length != totalPairs) || (destItems.Length != totalPairs))
                 //    throw new InvalidOperationException($"The Source and Total ETLs count mistached, expected {totalPairs} pairs.");
 
-                for (int i = 5; i < 6; i++)
+                for (int i = 0; i < 5; i++)
                 {
                     Console.WriteLine($"-- Starting Procedure Operation on Pair {i + 1}");
                     Logger.Info($"Starting Procedure Operation on Pair {i + 1}");
@@ -120,7 +120,19 @@ internal static class Program
                     Console.WriteLine($"-- Inserted Pair {i + 1} successfully.");
                     Logger.Info($"Inserted Pair {i + 1} successfully.");
                     totalPairsInserted += 1;
-                    writeAuditAsync("Inserted Pair 5", auditConnectionString);
+                    WriteAudit(
+                        connectionString: auditConnectionString,
+                        executionMode: "ProcedureJson",
+                        sourceProvider: sourceProvider.ToString(),
+                        destinationProvider: destProvider.ToString(),
+                        status: "Succeeded",
+                        message: $"Inserted Pair {i + 1} successfully.",
+                        pairIndex: i + 1,
+                        pairTotal: sourceItems.Length,
+                        batchSize: batchSize,
+                        sourceCommandPreview: sourceScript,
+                        destinationCommandPreview: destScript,
+                        payloadSizeBytes: System.Text.Encoding.UTF8.GetByteCount(result ?? string.Empty));
                 }
             }
 
@@ -132,7 +144,6 @@ internal static class Program
             Console.WriteLine($"[Error]: {ex.Message}");
             Logger.Error("Operation failed.", ex);
             totalPairsFailed += 1;
-            writeAuditAsync($"{ex.Message}", auditConnectionString);
             Environment.ExitCode = 1;
         }
     }
@@ -1151,20 +1162,89 @@ internal static class Program
 
     private sealed record CopyCheckpoint(int NextOffset);
 
-    private static void writeAuditAsync(string description, string connectionString)
+    private static void WriteAudit(
+    string connectionString,
+    string? executionMode,
+    string? sourceProvider,
+    string? destinationProvider,
+    string status,
+    string message,
+    int? pairIndex = null,
+    int? pairTotal = null,
+    int? batchSize = null,
+    string? sourceCommandPreview = null,
+    string? destinationCommandPreview = null,
+    long? rowsAffected = null,
+    long? payloadSizeBytes = null,
+    long? durationMs = null,
+    string? errorMessage = null,
+    string? errorDetails = null)
     {
-        string sql = @"
-            INSERT INTO audits (date, description)
-            VALUES (@date, @description);";
+        const string sql = @"
+        INSERT INTO dbo.EtlAuditLog
+        (
+            AuditDate,
+            ExecutionMode,
+            PairIndex,
+            PairTotal,
+            SourceProvider,
+            DestinationProvider,
+            BatchSize,
+            Status,
+            Message,
+            SourceCommandPreview,
+            DestinationCommandPreview,
+            RowsAffected,
+            PayloadSizeBytes,
+            DurationMs,
+            ErrorMessage,
+            ErrorDetails,
+            CreatedAtUtc
+        )
+        VALUES
+        (
+            @AuditDate,
+            @ExecutionMode,
+            @PairIndex,
+            @PairTotal,
+            @SourceProvider,
+            @DestinationProvider,
+            @BatchSize,
+            @Status,
+            @Message,
+            @SourceCommandPreview,
+            @DestinationCommandPreview,
+            @RowsAffected,
+            @PayloadSizeBytes,
+            @DurationMs,
+            @ErrorMessage,
+            @ErrorDetails,
+            @CreatedAtUtc
+        );";
 
         using var connection = new SqlConnection(connectionString);
         connection.Open();
 
         using var command = new SqlCommand(sql, connection);
-        command.Parameters.Add("@date", SqlDbType.DateTime).Value = DateTime.Now;
-        command.Parameters.Add("@description", SqlDbType.NVarChar, -1).Value = description;
+        command.Parameters.Add("@AuditDate", SqlDbType.DateTime).Value = DateTime.Now;
+        command.Parameters.Add("@ExecutionMode", SqlDbType.VarChar, 20).Value = (object?)executionMode ?? "Unknown";
+        command.Parameters.Add("@PairIndex", SqlDbType.Int).Value = (object?)pairIndex ?? DBNull.Value;
+        command.Parameters.Add("@PairTotal", SqlDbType.Int).Value = (object?)pairTotal ?? DBNull.Value;
+        command.Parameters.Add("@SourceProvider", SqlDbType.VarChar, 50).Value = (object?)sourceProvider ?? "Unknown";
+        command.Parameters.Add("@DestinationProvider", SqlDbType.VarChar, 50).Value = (object?)destinationProvider ?? "Unknown";
+        command.Parameters.Add("@BatchSize", SqlDbType.Int).Value = (object?)batchSize ?? DBNull.Value;
+        command.Parameters.Add("@Status", SqlDbType.VarChar, 20).Value = status;
+        command.Parameters.Add("@Message", SqlDbType.NVarChar, 500).Value = message;
+        command.Parameters.Add("@SourceCommandPreview", SqlDbType.NVarChar, -1).Value = (object?)sourceCommandPreview ?? DBNull.Value;
+        command.Parameters.Add("@DestinationCommandPreview", SqlDbType.NVarChar, -1).Value = (object?)destinationCommandPreview ?? DBNull.Value;
+        command.Parameters.Add("@RowsAffected", SqlDbType.BigInt).Value = (object?)rowsAffected ?? DBNull.Value;
+        command.Parameters.Add("@PayloadSizeBytes", SqlDbType.BigInt).Value = (object?)payloadSizeBytes ?? DBNull.Value;
+        command.Parameters.Add("@DurationMs", SqlDbType.BigInt).Value = (object?)durationMs ?? DBNull.Value;
+        command.Parameters.Add("@ErrorMessage", SqlDbType.NVarChar, 2000).Value = (object?)errorMessage ?? DBNull.Value;
+        command.Parameters.Add("@ErrorDetails", SqlDbType.NVarChar, -1).Value = (object?)errorDetails ?? DBNull.Value;
+        command.Parameters.Add("@CreatedAtUtc", SqlDbType.DateTime2).Value = DateTime.UtcNow;
 
-        int rowsAffected = command.ExecuteNonQuery();
-        Console.WriteLine($"{rowsAffected} audit row(s) inserted.");
+        int inserted = command.ExecuteNonQuery();
+        Console.WriteLine($"{inserted} audit row(s) inserted.");
     }
 }
