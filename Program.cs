@@ -11,6 +11,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using ClassLibrary1;
+using System.Diagnostics;
 
 namespace SqlAgentManager;
 
@@ -101,6 +102,7 @@ internal static class Program
                 {
                     Console.WriteLine($"-- Starting Procedure Operation on Pair {i + 1}");
                     Logger.Info($"Starting Procedure Operation on Pair {i + 1}");
+                    var sw = Stopwatch.StartNew();
 
                     string sourceScript = sourceItems[i];
                     string destScript = destItems[i];
@@ -116,6 +118,8 @@ internal static class Program
                         destinationConnectionString,
                         destScript,
                         result);
+                    sw.Stop();
+                    long timeTakenMs = sw.ElapsedMilliseconds;
 
                     Console.WriteLine($"-- Inserted Pair {i + 1} successfully.");
                     Logger.Info($"Inserted Pair {i + 1} successfully.");
@@ -130,6 +134,7 @@ internal static class Program
                         pairIndex: i + 1,
                         pairTotal: sourceItems.Length,
                         batchSize: batchSize,
+                        durationMs: timeTakenMs,
                         sourceCommandPreview: sourceScript,
                         destinationCommandPreview: destScript,
                         payloadSizeBytes: System.Text.Encoding.UTF8.GetByteCount(result ?? string.Empty));
