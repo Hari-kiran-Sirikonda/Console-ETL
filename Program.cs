@@ -89,31 +89,31 @@ internal static class Program
                 //Logger.Info($"Total Inserted Rows : {totalInsertedRows}");
                 //Console.WriteLine($"Total Inserted Rows : {totalInsertedRows}");
 
-                if ((sourceItems.Length != totalPairs) || (destItems.Length != totalPairs))
-                    throw new InvalidOperationException($"The Source and Total ETLs count mistached, expected {totalPairs} pairs.");
+                //if ((sourceItems.Length != totalPairs) || (destItems.Length != totalPairs))
+                //    throw new InvalidOperationException($"The Source and Total ETLs count mistached, expected {totalPairs} pairs.");
 
-                for (int i = 0; i < totalPairs; i++)
+                for (int i = 4; i < 5; i++)
                 {
                     Console.WriteLine($"-- Starting Procedure Operation on Pair {i + 1}");
                     Logger.Info($"Starting Procedure Operation on Pair {i + 1}");
-                    
+
                     string sourceScript = sourceItems[i];
                     string destScript = destItems[i];
 
-                    if (i == 1)
-                    {
-                        Logger.Info("Started Executing the ETLs.");
-                        Console.WriteLine("Started Executing the ETLs.");
-                    }
-
-                    string result = ExecuteSourceScriptAsJson(sourceProvider, sourceConnectionString, sourceScript);
-                    Logger.Info($"Read data from the source source script {i+1}.");
+                    string result = ExecuteSourceScriptAsJson(
+                        sourceProvider,
+                        sourceConnectionString,
+                        sourceScript);
                     Logger.Info($"Json Result : {result}");
-                    Console.WriteLine($"Read data from the source source script {i+1}.");
 
-                    ExecuteDestinationJsonScript(destProvider, destinationConnectionString, destScript, result);
-                    Logger.Info($"Inserted the pair {i+1}'s data into the destination Table.");
-                    Console.WriteLine($"Inserted the pair {i+1}'s data into the destination Table.");
+                    ExecuteDestinationJsonScript(
+                        destProvider,
+                        destinationConnectionString,
+                        destScript,
+                        result);
+
+                    Console.WriteLine($"-- Inserted Pair {i + 1} successfully.");
+                    Logger.Info($"Inserted Pair {i + 1} successfully.");
                 }
             }
 
@@ -166,7 +166,7 @@ internal static class Program
             ? StripSqlServerGoStatements(sqlScript)
             : sqlScript.Trim();
 
-        var allResultSets = new List<List<Dictionary<string, object?>>>();
+        var allRows = new List<Dictionary<string, object?>>();
 
         using DbConnection connection = CreateConnection(provider, connectionString);
         using DbCommand command = connection.CreateCommand();
@@ -181,8 +181,6 @@ internal static class Program
             if (reader.FieldCount == 0)
                 continue;
 
-            var currentTableRows = new List<Dictionary<string, object?>>();
-
             while (reader.Read())
             {
                 var row = new Dictionary<string, object?>(reader.FieldCount);
@@ -195,14 +193,12 @@ internal static class Program
                     }
                     row[reader.GetName(i)] = val;
                 }
-                currentTableRows.Add(row);
+                allRows.Add(row);
             }
-
-            allResultSets.Add(currentTableRows);
 
         } while (reader.NextResult());
 
-        return JsonSerializer.Serialize(allResultSets);
+        return JsonSerializer.Serialize(allRows);
     }
 
     // Returns array of single-key dictionaries: [ { "destTableName1": [rows] }, { "destTableName2": [rows] } ]
