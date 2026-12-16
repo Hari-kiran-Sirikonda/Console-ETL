@@ -117,7 +117,7 @@ internal static class Program
                 if ((sourceItems.Length != totalPairs) || (destItems.Length != totalPairs))
                     throw new InvalidOperationException($"The Source and Total ETLs count mistached, expected {totalPairs} pairs.");
 
-                for (int i = 0; i < 5; i++)
+                for (int i = 0; i < sourceItems.Length; i++)
                 {
                     Console.WriteLine($"-- Starting Procedure Operation on Pair {i + 1}");
                     Logger.Info($"Starting Procedure Operation on Pair {i + 1}");
@@ -168,7 +168,15 @@ internal static class Program
         {
             Console.WriteLine($"[Error]: {ex.Message}");
             Logger.Error("Operation failed.", ex);
-            totalPairsFailed += 1;
+            WriteError(
+                connectionString: auditConnectionString,
+                errorMessage: ex.Message,
+                rootCauseMessage: ex.GetBaseException().Message,
+                exceptionType: ex.GetType().FullName,
+                rootExceptionType: ex.GetBaseException().GetType().FullName,
+                errorSource: ex.Source,
+                stackTrace: ex.StackTrace,
+                errorDetails: ex.ToString());
             Environment.ExitCode = 1;
         }
     }
@@ -1201,51 +1209,45 @@ internal static class Program
     string? destinationCommandPreview = null,
     long? rowsAffected = null,
     long? payloadSizeBytes = null,
-    long? durationMs = null,
-    string? errorMessage = null,
-    string? errorDetails = null)
+    long? durationMs = null)
     {
         const string sql = @"
-        INSERT INTO dbo.EtlAuditLog
-        (
-            AuditDate,
-            ExecutionMode,
-            PairIndex,
-            PairTotal,
-            SourceProvider,
-            DestinationProvider,
-            BatchSize,
-            Status,
-            Message,
-            SourceCommandPreview,
-            DestinationCommandPreview,
-            RowsAffected,
-            PayloadSizeBytes,
-            DurationMs,
-            ErrorMessage,
-            ErrorDetails,
-            CreatedAtUtc
-        )
-        VALUES
-        (
-            @AuditDate,
-            @ExecutionMode,
-            @PairIndex,
-            @PairTotal,
-            @SourceProvider,
-            @DestinationProvider,
-            @BatchSize,
-            @Status,
-            @Message,
-            @SourceCommandPreview,
-            @DestinationCommandPreview,
-            @RowsAffected,
-            @PayloadSizeBytes,
-            @DurationMs,
-            @ErrorMessage,
-            @ErrorDetails,
-            @CreatedAtUtc
-        );";
+    INSERT INTO dbo.EtlAuditLog
+    (
+        AuditDate,
+        ExecutionMode,
+        PairIndex,
+        PairTotal,
+        SourceProvider,
+        DestinationProvider,
+        BatchSize,
+        Status,
+        Message,
+        SourceCommandPreview,
+        DestinationCommandPreview,
+        RowsAffected,
+        PayloadSizeBytes,
+        DurationMs,
+        CreatedAtUtc
+    )
+    VALUES
+    (
+        @AuditDate,
+        @ExecutionMode,
+        @PairIndex,
+        @PairTotal,
+        @SourceProvider,
+        @DestinationProvider,
+        @BatchSize,
+        @Status,
+        @Message,
+        @SourceCommandPreview,
+        @DestinationCommandPreview,
+        @RowsAffected,
+        @PayloadSizeBytes,
+        @DurationMs,
+        @CreatedAtUtc
+    );";
 
         using var connection = new SqlConnection(connectionString);
         connection.Open();
@@ -1265,11 +1267,67 @@ internal static class Program
         command.Parameters.Add("@RowsAffected", SqlDbType.BigInt).Value = (object?)rowsAffected ?? DBNull.Value;
         command.Parameters.Add("@PayloadSizeBytes", SqlDbType.BigInt).Value = (object?)payloadSizeBytes ?? DBNull.Value;
         command.Parameters.Add("@DurationMs", SqlDbType.BigInt).Value = (object?)durationMs ?? DBNull.Value;
-        command.Parameters.Add("@ErrorMessage", SqlDbType.NVarChar, 2000).Value = (object?)errorMessage ?? DBNull.Value;
-        command.Parameters.Add("@ErrorDetails", SqlDbType.NVarChar, -1).Value = (object?)errorDetails ?? DBNull.Value;
         command.Parameters.Add("@CreatedAtUtc", SqlDbType.DateTime2).Value = DateTime.UtcNow;
 
         int inserted = command.ExecuteNonQuery();
         Console.WriteLine($"{inserted} audit row(s) inserted.");
+    }
+
+    private static void WriteError(
+    string connectionString,
+    string errorMessage,
+    string? rootCauseMessage = null,
+    string? exceptionType = null,
+    string? rootExceptionType = null,
+    string? errorSource = null,
+    string? stackTrace = null,
+    string? errorDetails = null,
+    string? extraData = null)
+    {
+        const string sql = @"
+            INSERT INTO dbo.EtlErrorLog
+            (
+                ErrorDate,
+                ErrorMessage,
+                RootCauseMessage,
+                ExceptionType,
+                RootExceptionType,
+                ErrorSource,
+                StackTrace,
+                ErrorDetails,
+                ExtraData,
+                CreatedAtUtc
+            )
+            VALUES
+            (
+                @ErrorDate,
+                @ErrorMessage,
+                @RootCauseMessage,
+                @ExceptionType,
+                @RootExceptionType,
+                @ErrorSource,
+                @StackTrace,
+                @ErrorDetails,
+                @ExtraData,
+                @CreatedAtUtc
+            );";
+
+        using var connection = new SqlConnection(connectionString);
+        connection.Open();
+
+        using var command = new SqlCommand(sql, connection);
+        command.Parameters.Add("@ErrorDate", SqlDbType.DateTime).Value = DateTime.Now;
+        command.Parameters.Add("@ErrorMessage", SqlDbType.NVarChar, 2000).Value = errorMessage;
+        command.Parameters.Add("@RootCauseMessage", SqlDbType.NVarChar, 2000).Value = (object?)rootCauseMessage ?? DBNull.Value;
+        command.Parameters.Add("@ExceptionType", SqlDbType.NVarChar, 255).Value = (object?)exceptionType ?? DBNull.Value;
+        command.Parameters.Add("@RootExceptionType", SqlDbType.NVarChar, 255).Value = (object?)rootExceptionType ?? DBNull.Value;
+        command.Parameters.Add("@ErrorSource", SqlDbType.NVarChar, 255).Value = (object?)errorSource ?? DBNull.Value;
+        command.Parameters.Add("@StackTrace", SqlDbType.NVarChar, -1).Value = (object?)stackTrace ?? DBNull.Value;
+        command.Parameters.Add("@ErrorDetails", SqlDbType.NVarChar, -1).Value = (object?)errorDetails ?? DBNull.Value;
+        command.Parameters.Add("@ExtraData", SqlDbType.NVarChar, -1).Value = (object?)extraData ?? DBNull.Value;
+        command.Parameters.Add("@CreatedAtUtc", SqlDbType.DateTime2).Value = DateTime.UtcNow;
+
+        int inserted = command.ExecuteNonQuery();
+        Console.WriteLine($"{inserted} error row(s) inserted.");
     }
 }
