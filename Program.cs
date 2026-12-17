@@ -32,7 +32,6 @@ internal static class Program
     private static int totalPairsInserted = 0;
     private static int totalPairsFailed = 0;
     public static string[] emailRecievers = ["hsirikonda@voxai.com", "gmakam@voxai.com"];
-    public static string emailSubject = "Error Email";
     //public static string emailbody = "Test Body";
 
     private static void Main()
@@ -99,9 +98,9 @@ internal static class Program
                 Logger.Info($"Read the data for Configuration ETL : {jsonResult}");
                 Console.WriteLine($"Read the data for Configuration ETL");
 
-                int totalInsertedRows = ExecuteDestinationJsonInsertsConfigTables(destProvider, destinationConnectionString, jsonResult);
-                Logger.Info($"Total Inserted Rows : {totalInsertedRows}");
-                Console.WriteLine($"Total Inserted Rows : {totalInsertedRows}");
+                object[] insertedResult = ExecuteDestinationJsonInsertsConfigTables(destProvider, destinationConnectionString, jsonResult);
+                Logger.Info($"Total Inserted Rows : {insertedResult[0]}");
+                Console.WriteLine($"Total Inserted Rows : {insertedResult[0]}");
 
                 configWatch.Stop();
                 long timeTakenConfigMs = configWatch.ElapsedMilliseconds;
@@ -122,6 +121,8 @@ internal static class Program
 
                 if ((sourceItems.Length != totalPairs) || (destItems.Length != totalPairs))
                     throw new InvalidOperationException($"The Source and Total ETLs count mistached, expected {totalPairs} pairs.");
+
+                sendMailAsync(emailRecievers, "Configuration Completed Status", $"All the Configuration Table ETL's are successfully executed {insertedResult[1]}").GetAwaiter().GetResult();
 
                 for (int i = 0; i < sourceItems.Length; i++)
                 {
@@ -184,7 +185,7 @@ internal static class Program
                 errorSource: ex.Source,
                 stackTrace: ex.StackTrace,
                 errorDetails: ex.ToString());
-            sendMailAsync(emailRecievers, emailSubject, $"{ex.Message}").GetAwaiter().GetResult();
+            sendMailAsync(emailRecievers, "Error Email", $"{ex.Message}").GetAwaiter().GetResult();
             Environment.ExitCode = 1;
         }
     }
@@ -350,7 +351,7 @@ internal static class Program
         return JsonSerializer.Serialize(allResultSets);
     }
 
-    public static int ExecuteDestinationJsonInsertsConfigTables(
+    public static object [] ExecuteDestinationJsonInsertsConfigTables(
     DbProvider provider,
     string connectionString,
     string jsonPayload,
@@ -370,6 +371,7 @@ internal static class Program
             ?? throw new InvalidOperationException("Failed to deserialize JSON payload into table blocks.");
 
         int totalInsertedRows = 0;
+        List<string> completedEtls = new List<string>();
 
         using DbConnection connection = CreateConnection(provider, connectionString);
         connection.Open();
@@ -570,12 +572,13 @@ internal static class Program
 
                     Console.WriteLine($"[Table {blockIndex + 1}/{tableBlocks.Count}] Completed {destTable}: {tableInsertedRows}/{rows.Count} rows copied (Total: {totalInsertedRows}).");
                     Logger.Info($"[Table {blockIndex + 1}/{tableBlocks.Count}] Completed {destTable}: {tableInsertedRows}/{rows.Count} rows copied (Total: {totalInsertedRows}).");
+                    completedEtls.Add($"{destTable}");
                 }
             }
 
             transaction.Commit();
             Logger.Info($"Transaction committed. Total rows copied across all tables: {totalInsertedRows}.");
-            return totalInsertedRows;
+            return new object[] { totalInsertedRows, completedEtls};
         }
         catch
         {
