@@ -167,7 +167,7 @@ public sealed class EmailServiceClient
 
         using (response)
         {
-            string responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
+            string responseBody = await response.Content.ReadAsStringAsync(timeoutCts.Token);
             if (!response.IsSuccessStatusCode)
             {
                 throw new EmailServiceException(

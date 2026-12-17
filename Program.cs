@@ -27,6 +27,7 @@ internal static class Program
     private static string auditConnectionString = GetRequiredSetting(settings, "ConnectionStrings:Audit");
     private static string errorLogConnectionString = GetRequiredSetting(settings, "ConnectionStrings:Error");
     private static readonly ILog Logger = LogManager.GetLogger(typeof(Program));
+    private static readonly HttpClient EmailHttpClient = new();
     private static readonly string InputDirectory = Path.Combine(AppContext.BaseDirectory, "Input");
     private static readonly string CheckpointPath = Path.Combine(AppContext.BaseDirectory, "copy-checkpoint.json");
     private static int totalPairsInserted = 0;
@@ -958,6 +959,7 @@ internal static class Program
         int batchSize)
     {
         using DbCommand command = connection.CreateCommand();
+        command.CommandTimeout = GetDatabaseCommandTimeoutSeconds(settings);
         command.CommandText = provider == DbProvider.SqlServer ? StripSqlServerGoStatements(query) : query;
 
         AddGenericParameter(provider, command, "@Offset", offset, typeof(int));
@@ -978,20 +980,21 @@ internal static class Program
         bool usePositionalParameters = query.Contains("@p0", StringComparison.OrdinalIgnoreCase);
 
         using DbTransaction transaction = connection.BeginTransaction();
+        using DbCommand command = connection.CreateCommand();
+        command.CommandTimeout = GetDatabaseCommandTimeoutSeconds(settings);
+        command.Transaction = transaction;
+        command.CommandText = query;
+
         try
         {
             int inserted = 0;
             foreach (DataRow row in batch.Rows)
             {
-                using DbCommand command = connection.CreateCommand();
-                command.Transaction = transaction;
-                command.CommandText = query;
-
                 for (int columnIndex = 0; columnIndex < batch.Columns.Count; columnIndex++)
                 {
                     DataColumn column = batch.Columns[columnIndex];
                     string parameterName = usePositionalParameters ? $"@p{columnIndex}" : $"@{column.ColumnName}";
-                    AddGenericParameter(provider, command, parameterName, row[column], column.DataType);
+                    SetGenericParameter(provider, command, parameterName, row[column], column.DataType);
                 }
 
                 inserted += command.ExecuteNonQuery();
@@ -1024,6 +1027,24 @@ internal static class Program
         {
             sqlCmd.Parameters.Add(name, GetSqlServerType(dataType)).Value = dbValue;
         }
+    }
+
+    private static void SetGenericParameter(
+        DbProvider provider,
+        DbCommand command,
+        string name,
+        object value,
+        Type dataType)
+    {
+        object dbValue = value == DBNull.Value ? DBNull.Value : value;
+
+        if (command.Parameters.Contains(name))
+        {
+            command.Parameters[name].Value = dbValue;
+            return;
+        }
+
+        AddGenericParameter(provider, command, name, dbValue, dataType);
     }
 
     private static SqlDbType GetSqlServerType(Type dataType)
@@ -1169,6 +1190,15 @@ internal static class Program
         return File.ReadAllText(path).Trim();
     }
 
+    private static int GetDatabaseCommandTimeoutSeconds(IConfiguration settings)
+    {
+        int timeout = int.TryParse(settings["DatabaseCommandTimeoutSeconds"], out int parsedTimeout) && parsedTimeout > 0
+            ? parsedTimeout
+            : 300;
+
+        return timeout;
+    }
+
     private static int GetBatchSize(IConfiguration settings)
     {
         if (!int.TryParse(settings["BatchSize"], out int batchSize) || batchSize <= 0)
@@ -1264,6 +1294,7 @@ internal static class Program
         connection.Open();
 
         using var command = new SqlCommand(sql, connection);
+        command.CommandTimeout = GetDatabaseCommandTimeoutSeconds(settings);
         command.Parameters.Add("@AuditDate", SqlDbType.DateTime).Value = DateTime.Now;
         command.Parameters.Add("@ExecutionMode", SqlDbType.VarChar, 20).Value = (object?)executionMode ?? "Unknown";
         command.Parameters.Add("@PairIndex", SqlDbType.Int).Value = (object?)pairIndex ?? DBNull.Value;
@@ -1327,6 +1358,7 @@ internal static class Program
         connection.Open();
 
         using var command = new SqlCommand(sql, connection);
+        command.CommandTimeout = GetDatabaseCommandTimeoutSeconds(settings);
         command.Parameters.Add("@ErrorDate", SqlDbType.DateTime).Value = DateTime.Now;
         command.Parameters.Add("@ErrorMessage", SqlDbType.NVarChar, 2000).Value = errorMessage;
         command.Parameters.Add("@RootCauseMessage", SqlDbType.NVarChar, 2000).Value = (object?)rootCauseMessage ?? DBNull.Value;
@@ -1344,9 +1376,7 @@ internal static class Program
 
     private static async Task sendMailAsync(string[] emailRecievers, string subject, string body)
     {
-        using var httpClient = new HttpClient();
-        var emailClient = new EmailServiceClient(httpClient, settings);
-
+        var emailClient = new EmailServiceClient(EmailHttpClient, settings);
         try
         {
             var message = new EmailMessageRequest(
