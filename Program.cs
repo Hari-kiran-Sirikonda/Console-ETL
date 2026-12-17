@@ -25,11 +25,15 @@ internal static class Program
 {
     private static IConfiguration settings = LoadSettings();
     private static string auditConnectionString = GetRequiredSetting(settings, "ConnectionStrings:Audit");
+    private static string errorLogConnectionString = GetRequiredSetting(settings, "ConnectionStrings:Error");
     private static readonly ILog Logger = LogManager.GetLogger(typeof(Program));
     private static readonly string InputDirectory = Path.Combine(AppContext.BaseDirectory, "Input");
     private static readonly string CheckpointPath = Path.Combine(AppContext.BaseDirectory, "copy-checkpoint.json");
     private static int totalPairsInserted = 0;
     private static int totalPairsFailed = 0;
+    public static string[] emailRecievers = ["hsirikonda@voxai.com", "gmakam@voxai.com"];
+    public static string emailSubject = "Error Email";
+    //public static string emailbody = "Test Body";
 
     private static void Main()
     {
@@ -37,6 +41,8 @@ internal static class Program
         {
             Class1 obj = new Class1();
             ConfigureLogging(settings);
+
+            //sendMailAsync(emailRecievers, emailSubject, emailbody).GetAwaiter().GetResult();
 
             string sourceConnectionString = GetRequiredSetting(settings, "ConnectionStrings:Source");
             string destinationConnectionString = GetRequiredSetting(settings, "ConnectionStrings:Destination");
@@ -159,6 +165,7 @@ internal static class Program
                         destinationCommandPreview: destScript,
                         payloadSizeBytes: System.Text.Encoding.UTF8.GetByteCount(result ?? string.Empty));
                 }
+                //sendMailAsync(emailRecievers, emailSubject, $"{ex.}").GetAwaiter().GetResult();
             }
 
             Console.WriteLine("[Completed]: All operations finished successfully.");
@@ -169,7 +176,7 @@ internal static class Program
             Console.WriteLine($"[Error]: {ex.Message}");
             Logger.Error("Operation failed.", ex);
             WriteError(
-                connectionString: auditConnectionString,
+                connectionString: errorLogConnectionString,
                 errorMessage: ex.Message,
                 rootCauseMessage: ex.GetBaseException().Message,
                 exceptionType: ex.GetType().FullName,
@@ -177,6 +184,7 @@ internal static class Program
                 errorSource: ex.Source,
                 stackTrace: ex.StackTrace,
                 errorDetails: ex.ToString());
+            sendMailAsync(emailRecievers, emailSubject, $"{ex.Message}").GetAwaiter().GetResult();
             Environment.ExitCode = 1;
         }
     }
@@ -1329,5 +1337,26 @@ internal static class Program
 
         int inserted = command.ExecuteNonQuery();
         Console.WriteLine($"{inserted} error row(s) inserted.");
+    }
+
+    private static async Task sendMailAsync(string[] emailRecievers, string subject, string body)
+    {
+        using var httpClient = new HttpClient();
+        var emailClient = new EmailServiceClient(httpClient, settings);
+
+        try
+        {
+            var message = new EmailMessageRequest(
+                To: emailRecievers,
+                Subject: subject,
+                Text: body);
+
+            string responseJson = await emailClient.SendMailAsync(message);
+            Console.WriteLine(responseJson);
+        }
+        catch (EmailServiceException ex)
+        {
+            Console.Error.WriteLine($"[{ex.Code}] {ex.Message}");
+        }
     }
 }
