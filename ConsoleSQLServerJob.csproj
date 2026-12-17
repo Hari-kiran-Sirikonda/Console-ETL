@@ -10,7 +10,9 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.Data.SqlClient" Version="8.0.0" />
     <PackageReference Include="Microsoft.Extensions.Configuration.Json" Version="10.0.0" />
+    <PackageReference Include="Microsoft.Extensions.Configuration.EnvironmentVariables" Version="10.0.0" />
     <PackageReference Include="log4net" Version="3.6.0" />
+
     <PackageReference Include="Npgsql" Version="10.0.0" />
   </ItemGroup>
 
@@ -34,7 +36,7 @@
 
   <ItemGroup>
     <Reference Include="ClassLibrary1">
-      <HintPath>..\ConsoleApp3\mydll\ClassLibrary1.dll</HintPath>
+      <HintPath>mydlls\ClassLibrary1.dll</HintPath>
     </Reference>
   </ItemGroup>
 

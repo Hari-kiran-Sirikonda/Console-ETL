@@ -1,0 +1,14 @@
+services:
+  etl:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    environment:
+      ConnectionStrings__Source: ${ConnectionStrings__Source:-}
+      ConnectionStrings__Destination: ${ConnectionStrings__Destination:-}
+      ConnectionStrings__Audit: ${ConnectionStrings__Audit:-}
+      ConnectionStrings__Error: ${ConnectionStrings__Error:-}
+      LogDirectory: /app/logs
+    volumes:
+      - ./logs:/app/logs
+    restart: "no"

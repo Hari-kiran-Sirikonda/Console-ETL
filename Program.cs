@@ -165,7 +165,7 @@ internal static class Program
                         destinationCommandPreview: destScript,
                         payloadSizeBytes: System.Text.Encoding.UTF8.GetByteCount(result ?? string.Empty));
                 }
-                //sendMailAsync(emailRecievers, emailSubject, $"{ex.}").GetAwaiter().GetResult();
+                sendMailAsync(emailRecievers, "Batch Completion Mail", "All the ETLs have been Executed Successfully.").GetAwaiter().GetResult();
             }
 
             Console.WriteLine("[Completed]: All operations finished successfully.");
@@ -1136,6 +1136,7 @@ internal static class Program
         return new ConfigurationBuilder()
             .SetBasePath(AppContext.BaseDirectory)
             .AddJsonFile("appsettings.json", optional: false, reloadOnChange: false)
+            .AddEnvironmentVariables()
             .Build();
     }
 

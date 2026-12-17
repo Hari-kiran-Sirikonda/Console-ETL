@@ -16,3 +16,9 @@
 
 # NuGet packages
 packages/
+
+# Docker secrets and runtime logs
+.env
+.env.*
+!.env.example
+logs/
