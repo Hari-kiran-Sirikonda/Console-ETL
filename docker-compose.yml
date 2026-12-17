@@ -4,11 +4,22 @@ services:
       context: .
       dockerfile: Dockerfile
     environment:
-      ConnectionStrings__Source: ${ConnectionStrings__Source:-}
-      ConnectionStrings__Destination: ${ConnectionStrings__Destination:-}
-      ConnectionStrings__Audit: ${ConnectionStrings__Audit:-}
-      ConnectionStrings__Error: ${ConnectionStrings__Error:-}
-      LogDirectory: /app/logs
+      ConnectionStrings__Source: ${ConnectionStrings__Source:?Set ConnectionStrings__Source in .env}
+      ConnectionStrings__Destination: ${ConnectionStrings__Destination:?Set ConnectionStrings__Destination in .env}
+      ConnectionStrings__Audit: ${ConnectionStrings__Audit:?Set ConnectionStrings__Audit in .env}
+      ConnectionStrings__Error: ${ConnectionStrings__Error:?Set ConnectionStrings__Error in .env}
+      EMAIL_SERVICE_URL: ${EMAIL_SERVICE_URL:?Set EMAIL_SERVICE_URL in .env}
+      EMAIL_SERVICE_API_KEY: ${EMAIL_SERVICE_API_KEY:?Set EMAIL_SERVICE_API_KEY in .env}
+      EMAIL_SERVICE_TIMEOUT_MS: ${EMAIL_SERVICE_TIMEOUT_MS:-120000}
+      EMAIL_USER: ${EMAIL_USER:?Set EMAIL_USER in .env}
+      LogDirectory: ${LogDirectory:-/app/logs}
+      DatabaseProviders__Source: ${DatabaseProviders__Source:-SqlServer}
+      DatabaseProviders__Destination: ${DatabaseProviders__Destination:-SqlServer}
+      IsProcedure: ${IsProcedure:-true}
+      totalPairs: ${totalPairs:-7}
+      multipleTables: ${multipleTables:-true}
+      BatchSize: ${BatchSize:-5000}
+      DatabaseCommandTimeoutSeconds: ${DatabaseCommandTimeoutSeconds:-300}
     volumes:
       - ./logs:/app/logs
     restart: "no"

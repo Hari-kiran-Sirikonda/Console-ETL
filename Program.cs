@@ -1153,14 +1153,76 @@ internal static class Program
     private static IConfiguration LoadSettings()
     {
         string configPath = Path.Combine(AppContext.BaseDirectory, "appsettings.json");
-        if (!File.Exists(configPath))
-            throw new FileNotFoundException($"Configuration file was not found: {configPath}");
+        Dictionary<string, string?> dotEnvValues = LoadDotEnvValues();
 
-        return new ConfigurationBuilder()
+        var builder = new ConfigurationBuilder()
             .SetBasePath(AppContext.BaseDirectory)
-            .AddJsonFile("appsettings.json", optional: false, reloadOnChange: false)
-            .AddEnvironmentVariables()
-            .Build();
+            .AddJsonFile("appsettings.json", optional: !File.Exists(configPath), reloadOnChange: false)
+            .AddInMemoryCollection(dotEnvValues)
+            .AddEnvironmentVariables();
+
+        return builder.Build();
+    }
+
+    private static Dictionary<string, string?> LoadDotEnvValues()
+    {
+        var values = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        string? dotEnvPath = FindDotEnvPath();
+
+        if (dotEnvPath is null)
+            return values;
+
+        foreach (string rawLine in File.ReadAllLines(dotEnvPath))
+        {
+            string line = rawLine.Trim();
+            if (line.Length == 0 || line.StartsWith('#'))
+                continue;
+
+            if (line.StartsWith("export ", StringComparison.OrdinalIgnoreCase))
+                line = line[7..].TrimStart();
+
+            int separatorIndex = line.IndexOf('=');
+            if (separatorIndex <= 0)
+                continue;
+
+            string key = line[..separatorIndex].Trim();
+            string value = line[(separatorIndex + 1)..].Trim();
+
+            if (value.Length >= 2 &&
+                ((value[0] == '"' && value[^1] == '"') ||
+                 (value[0] == '\'' && value[^1] == '\'')))
+            {
+                value = value[1..^1];
+            }
+
+            if (key.Length > 0)
+            {
+                string configurationKey = key.Replace("__", ":", StringComparison.Ordinal);
+                values[configurationKey] = value;
+            }
+        }
+
+        return values;
+    }
+
+    private static string? FindDotEnvPath()
+    {
+        var candidates = new List<string>
+        {
+            Path.Combine(AppContext.BaseDirectory, ".env"),
+            Path.Combine(Directory.GetCurrentDirectory(), ".env")
+        };
+
+        DirectoryInfo? directory = new(AppContext.BaseDirectory);
+        while (directory is not null)
+        {
+            candidates.Add(Path.Combine(directory.FullName, ".env"));
+            directory = directory.Parent;
+        }
+
+        return candidates
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .FirstOrDefault(File.Exists);
     }
 
     private static void ConfigureLogging(IConfiguration settings)
