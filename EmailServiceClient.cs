@@ -80,7 +80,7 @@ public sealed class EmailServiceClient
     {
         string? value = settings[key];
         if (string.IsNullOrWhiteSpace(value))
-            throw new InvalidOperationException($"Setting '{key}' is missing in appsettings.json.");
+            throw new InvalidOperationException($"Setting '{key}' is missing in the .env file.");
 
         return value;
     }

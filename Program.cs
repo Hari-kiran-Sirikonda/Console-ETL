@@ -24,8 +24,8 @@ internal enum DbProvider
 internal static class Program
 {
     private static IConfiguration settings = LoadSettings();
-    private static string auditConnectionString = GetRequiredSetting(settings, "ConnectionStrings:Audit");
-    private static string errorLogConnectionString = GetRequiredSetting(settings, "ConnectionStrings:Error");
+    private static string auditConnectionString = GetRequiredSetting(settings, "ConnectionStrings__Audit");
+    private static string errorLogConnectionString = GetRequiredSetting(settings, "ConnectionStrings__Error");
     private static readonly ILog Logger = LogManager.GetLogger(typeof(Program));
     private static readonly HttpClient EmailHttpClient = new();
     private static readonly string InputDirectory = Path.Combine(AppContext.BaseDirectory, "Input");
@@ -39,10 +39,10 @@ internal static class Program
             Class1 obj = new Class1();
             ConfigureLogging(settings);
 
-            string sourceConnectionString = GetRequiredSetting(settings, "ConnectionStrings:Source");
-            string destinationConnectionString = GetRequiredSetting(settings, "ConnectionStrings:Destination");
-            DbProvider sourceProvider = GetProviderSetting(settings, "DatabaseProviders:Source");
-            DbProvider destProvider = GetProviderSetting(settings, "DatabaseProviders:Destination");
+            string sourceConnectionString = GetRequiredSetting(settings, "ConnectionStrings__Source");
+            string destinationConnectionString = GetRequiredSetting(settings, "ConnectionStrings__Destination");
+            DbProvider sourceProvider = GetProviderSetting(settings, "DatabaseProviders__Source");
+            DbProvider destProvider = GetProviderSetting(settings, "DatabaseProviders__Destination");
 
             int batchSize = GetBatchSize(settings);
             int totalPairs = int.Parse(GetRequiredSetting(settings, "totalPairs"));
@@ -225,6 +225,7 @@ internal static class Program
 
         using DbConnection connection = CreateConnection(provider, connectionString);
         using DbCommand command = connection.CreateCommand();
+        ApplyDatabaseCommandTimeout(command);
         command.CommandText = cleanedScript;
         command.CommandType = CommandType.Text;
 
@@ -273,6 +274,7 @@ internal static class Program
 
         using DbConnection connection = CreateConnection(provider, connectionString);
         using DbCommand command = connection.CreateCommand();
+        ApplyDatabaseCommandTimeout(command);
         command.CommandText = cleanedScript;
         command.CommandType = CommandType.Text;
 
@@ -500,6 +502,7 @@ internal static class Program
 
                         using DbCommand cmd = connection.CreateCommand();
                         cmd.Transaction = transaction;
+                        ApplyDatabaseCommandTimeout(cmd);
                         cmd.CommandText = insertSql;
                         cmd.CommandType = CommandType.Text;
 
@@ -594,7 +597,7 @@ internal static class Program
         deleteCmd.Transaction = transaction;
         deleteCmd.CommandText = $"DELETE FROM {formattedTableName};";
         deleteCmd.CommandType = CommandType.Text;
-        deleteCmd.CommandTimeout = 0;
+        ApplyDatabaseCommandTimeout(deleteCmd);
         return deleteCmd.ExecuteNonQuery();
     }
 
@@ -603,21 +606,10 @@ internal static class Program
         if (overrideBatchSize.HasValue && overrideBatchSize.Value > 0)
             return overrideBatchSize.Value;
 
-        try
-        {
-            IConfiguration config = new ConfigurationBuilder()
-                .SetBasePath(AppContext.BaseDirectory)
-                .AddJsonFile("appsettings.json", optional: true, reloadOnChange: false)
-                .Build();
+        if (int.TryParse(settings["BatchSize"], out int configuredBatchSize) && configuredBatchSize > 0)
+            return configuredBatchSize;
 
-            if (int.TryParse(config["BatchSize"], out int configuredBatchSize) && configuredBatchSize > 0)
-                return configuredBatchSize;
-        }
-        catch (Exception ex)
-        {
-            Logger.Warn($"Could not read BatchSize from appsettings.json; falling back to 5000. Reason: {ex.Message}");
-        }
-
+        Logger.Warn("Could not read BatchSize from configuration; falling back to 5000.");
         return 5000;
     }
 
@@ -635,6 +627,7 @@ internal static class Program
     {
         using DbCommand cmd = connection.CreateCommand();
         cmd.Transaction = transaction;
+        ApplyDatabaseCommandTimeout(cmd);
         cmd.CommandText = @"
             SELECT COUNT(1)
             FROM sys.columns
@@ -659,6 +652,7 @@ internal static class Program
 
         using DbCommand command = connection.CreateCommand();
         command.Transaction = transaction;
+        ApplyDatabaseCommandTimeout(command);
 
         if (provider == DbProvider.SqlServer)
         {
@@ -709,6 +703,7 @@ internal static class Program
     {
         using DbCommand cmd = connection.CreateCommand();
         cmd.Transaction = transaction;
+        ApplyDatabaseCommandTimeout(cmd);
         cmd.CommandText = sql;
         cmd.CommandType = CommandType.Text;
         cmd.ExecuteNonQuery();
@@ -835,6 +830,7 @@ internal static class Program
         {
             using DbCommand command = connection.CreateCommand();
             command.Transaction = transaction;
+            ApplyDatabaseCommandTimeout(command);
             command.CommandText = cleanedQuery;
             command.CommandType = CommandType.Text;
 
@@ -952,7 +948,7 @@ internal static class Program
         int batchSize)
     {
         using DbCommand command = connection.CreateCommand();
-        command.CommandTimeout = GetDatabaseCommandTimeoutSeconds(settings);
+        ApplyDatabaseCommandTimeout(command);
         command.CommandText = provider == DbProvider.SqlServer ? StripSqlServerGoStatements(query) : query;
 
         AddGenericParameter(provider, command, "@Offset", offset, typeof(int));
@@ -974,7 +970,7 @@ internal static class Program
 
         using DbTransaction transaction = connection.BeginTransaction();
         using DbCommand command = connection.CreateCommand();
-        command.CommandTimeout = GetDatabaseCommandTimeoutSeconds(settings);
+        ApplyDatabaseCommandTimeout(command);
         command.Transaction = transaction;
         command.CommandText = query;
 
@@ -1145,25 +1141,20 @@ internal static class Program
 
     private static IConfiguration LoadSettings()
     {
-        string configPath = Path.Combine(AppContext.BaseDirectory, "appsettings.json");
         Dictionary<string, string?> dotEnvValues = LoadDotEnvValues();
 
-        var builder = new ConfigurationBuilder()
-            .SetBasePath(AppContext.BaseDirectory)
-            .AddJsonFile("appsettings.json", optional: !File.Exists(configPath), reloadOnChange: false)
+        return new ConfigurationBuilder()
             .AddInMemoryCollection(dotEnvValues)
-            .AddEnvironmentVariables();
-
-        return builder.Build();
+            .Build();
     }
 
     private static Dictionary<string, string?> LoadDotEnvValues()
     {
-        var values = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
         string? dotEnvPath = FindDotEnvPath();
-
         if (dotEnvPath is null)
-            return values;
+            throw new FileNotFoundException("The .env configuration file was not found.");
+
+        var values = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
 
         foreach (string rawLine in File.ReadAllLines(dotEnvPath))
         {
@@ -1190,8 +1181,7 @@ internal static class Program
 
             if (key.Length > 0)
             {
-                string configurationKey = key.Replace("__", ":", StringComparison.Ordinal);
-                values[configurationKey] = value;
+                values[key] = value;
             }
         }
 
@@ -1245,6 +1235,11 @@ internal static class Program
         return File.ReadAllText(path).Trim();
     }
 
+    private static void ApplyDatabaseCommandTimeout(DbCommand command)
+    {
+        command.CommandTimeout = GetDatabaseCommandTimeoutSeconds(settings);
+    }
+
     private static int GetDatabaseCommandTimeoutSeconds(IConfiguration settings)
     {
         int timeout = int.TryParse(settings["DatabaseCommandTimeoutSeconds"], out int parsedTimeout) && parsedTimeout > 0
@@ -1266,7 +1261,7 @@ internal static class Program
     {
         string? value = settings[key];
         if (string.IsNullOrWhiteSpace(value))
-            throw new InvalidOperationException($"Setting '{key}' is missing in appsettings.json.");
+            throw new InvalidOperationException($"Setting '{key}' is missing in the .env file.");
 
         return value;
     }
@@ -1275,7 +1270,7 @@ internal static class Program
     {
         string value = GetRequiredSetting(settings, key);
         if (!bool.TryParse(value, out bool result))
-            throw new InvalidOperationException($"Setting '{key}' must be 'true' or 'false' in appsettings.json.");
+            throw new InvalidOperationException($"Setting '{key}' must be 'true' or 'false' in the .env file.");
 
         return result;
     }
@@ -1284,7 +1279,7 @@ internal static class Program
     {
         string value = GetRequiredSetting(settings, key);
         if (!Enum.TryParse(value, ignoreCase: true, out DbProvider provider))
-            throw new InvalidOperationException($"Setting '{key}' must be 'SqlServer' or 'Postgres' in appsettings.json.");
+            throw new InvalidOperationException($"Setting '{key}' must be 'SqlServer' or 'Postgres' in the .env file.");
 
         return provider;
     }
