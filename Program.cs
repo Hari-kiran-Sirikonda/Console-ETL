@@ -30,8 +30,8 @@ internal static class Program
     private static readonly HttpClient EmailHttpClient = new();
     private static readonly string InputDirectory = Path.Combine(AppContext.BaseDirectory, "Input");
     private static readonly string CheckpointPath = Path.Combine(AppContext.BaseDirectory, "copy-checkpoint.json");
-    private static int totalPairsInserted = 0;
-    private static int totalPairsFailed = 0;
+    //private static int totalPairsInserted = 0;
+    //private static int totalPairsFailed = 0;
     public static string[] emailRecievers = ["hsirikonda@voxai.com"];
 
     private static void Main()
@@ -87,8 +87,8 @@ internal static class Program
                 //IsProcedure = true
                 Console.WriteLine("-- Entered the Procedure Block..!");
                 Logger.Info("Entered the Procedure Block.");
-                totalPairsInserted = 0;
-                totalPairsFailed = 0;
+                //totalPairsInserted = 0;
+                //totalPairsFailed = 0;
 
                 Console.WriteLine("Executing the Configuration Table's ETL.");
                 Logger.Info("Executing the Configuration Table's ETL.");
@@ -150,7 +150,7 @@ internal static class Program
 
                     Console.WriteLine($"-- Inserted Pair {i + 1} successfully.");
                     Logger.Info($"Inserted Pair {i + 1} successfully.");
-                    totalPairsInserted += 1;
+                    //totalPairsInserted += 1;
                     WriteAudit(
                         connectionString: auditConnectionString,
                         executionMode: "ProcedureJson",
