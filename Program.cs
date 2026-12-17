@@ -31,8 +31,7 @@ internal static class Program
     private static readonly string CheckpointPath = Path.Combine(AppContext.BaseDirectory, "copy-checkpoint.json");
     private static int totalPairsInserted = 0;
     private static int totalPairsFailed = 0;
-    public static string[] emailRecievers = ["hsirikonda@voxai.com", "gmakam@voxai.com"];
-    //public static string emailbody = "Test Body";
+    public static string[] emailRecievers = ["hsirikonda@voxai.com"];
 
     private static void Main()
     {
