@@ -1141,20 +1141,26 @@ internal static class Program
 
     private static IConfiguration LoadSettings()
     {
-        Dictionary<string, string?> dotEnvValues = LoadDotEnvValues();
+        Dictionary<string, string?> settings = LoadDotEnvValues();
+
+        foreach (System.Collections.DictionaryEntry variable in Environment.GetEnvironmentVariables())
+        {
+            settings[variable.Key.ToString()!] = variable.Value?.ToString();
+        }
 
         return new ConfigurationBuilder()
-            .AddInMemoryCollection(dotEnvValues)
+            .AddInMemoryCollection(settings)
             .Build();
     }
 
     private static Dictionary<string, string?> LoadDotEnvValues()
     {
         string? dotEnvPath = FindDotEnvPath();
-        if (dotEnvPath is null)
-            throw new FileNotFoundException("The .env configuration file was not found.");
-
         var values = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+
+        if (dotEnvPath is null)
+            return values;
+
 
         foreach (string rawLine in File.ReadAllLines(dotEnvPath))
         {

@@ -1,5 +1,6 @@
 services:
   etl:
+    image: ea-etl
     build:
       context: .
       dockerfile: Dockerfile
