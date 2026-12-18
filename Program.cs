@@ -740,7 +740,7 @@ internal static class Program
             paramList.Append($"@p{i}");
         }
 
-        return $"INSERT INTO {destTable} ({colList}) VALUES ({paramList});";
+        return $"INSERT INTO (nolock) {destTable} ({colList}) VALUES ({paramList});";
     }
 
     private static object? ConvertJsonElement(JsonElement element, DbProvider provider, string? destinationType = null)
