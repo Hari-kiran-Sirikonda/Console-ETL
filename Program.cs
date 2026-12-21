@@ -15,22 +15,98 @@ using System.Diagnostics;
 
 namespace SqlAgentManager;
 
-internal enum DbProvider
-{
-    SqlServer,
-    Postgres
-}
-
 internal static class Program
 {
-    private static IConfiguration settings = LoadSettings();
-    private static string auditConnectionString = GetRequiredSetting(settings, "ConnectionStrings__Audit");
-    private static string errorLogConnectionString = GetRequiredSetting(settings, "ConnectionStrings__Error");
+    private static IConfiguration settings = ConfigurationService.Load();
+    private static string auditConnectionString = ConfigurationService.GetRequired(settings, "ConnectionStrings__Audit");
+    private static string errorLogConnectionString = ConfigurationService.GetRequired(settings, "ConnectionStrings__Error");
     private static readonly ILog Logger = LogManager.GetLogger(typeof(Program));
     private static readonly HttpClient EmailHttpClient = new();
+    private static readonly AuditLogService AuditLogs = new(settings);
+    private static readonly EmailNotificationService EmailNotifications = new(EmailHttpClient, settings);
     private static readonly string InputDirectory = Path.Combine(AppContext.BaseDirectory, "Input");
-    private static readonly string CheckpointPath = Path.Combine(AppContext.BaseDirectory, "copy-checkpoint.json");
     public static string[] emailRecievers = ["hsirikonda@voxai.com"];
+    private static readonly string[] EmailRecipients = ["hsirikonda@voxai.com"];
+
+    private static void SendEmail(string subject, string body)
+    {
+        EmailNotifications.SendAsync(EmailRecipients, subject, body).GetAwaiter().GetResult();
+    }
+
+    private static void WriteAudit(
+        string connectionString,
+        string? executionMode,
+        string? sourceProvider,
+        string? destinationProvider,
+        string status,
+        string message,
+        int? pairIndex = null,
+        int? pairTotal = null,
+        int? batchSize = null,
+        string? sourceCommandPreview = null,
+        string? destinationCommandPreview = null,
+        long? rowsAffected = null,
+        long? payloadSizeBytes = null,
+        long? durationMs = null)
+    {
+        AuditLogs.WriteAudit(connectionString, executionMode, sourceProvider, destinationProvider, status, message,
+            pairIndex, pairTotal, batchSize, sourceCommandPreview, destinationCommandPreview,
+            rowsAffected, payloadSizeBytes, durationMs);
+    }
+
+    private static void WriteError(
+        string connectionString,
+        string errorMessage,
+        string? rootCauseMessage = null,
+        string? exceptionType = null,
+        string? rootExceptionType = null,
+        string? errorSource = null,
+        string? stackTrace = null,
+        string? errorDetails = null,
+        string? extraData = null)
+    {
+        AuditLogs.WriteError(connectionString, errorMessage, rootCauseMessage, exceptionType, rootExceptionType,
+            errorSource, stackTrace, errorDetails, extraData);
+    }
+
+    private static void ConfigureLogging(IConfiguration currentSettings)
+    {
+        LoggingService.Configure(currentSettings);
+    }
+
+    private static void ValidatePairs(string[] sourceItems, string[] destItems, int totalPairs)
+    {
+        if (sourceItems.Length != destItems.Length)
+            throw new InvalidOperationException("The Source and Destination counts mismatched!");
+
+        if (sourceItems.Length != totalPairs)
+            throw new InvalidOperationException($"The Source SQL file has {sourceItems.Length} items, expected {totalPairs}.");
+
+        if (destItems.Length != totalPairs)
+            throw new InvalidOperationException($"The Destination SQL file has {destItems.Length} items, expected {totalPairs}.");
+
+        Console.WriteLine($"Total Pairs Validated: {totalPairs}");
+        Logger.Info($"Total Pairs Validated: {totalPairs}");
+    }
+
+    private static DbConnection CreateConnection(DbProvider provider, string connectionString)
+    {
+        return DatabaseUtilities.CreateConnection(provider, connectionString);
+    }
+
+    private static void ApplyDatabaseCommandTimeout(DbCommand command)
+    {
+        DatabaseUtilities.ApplyCommandTimeout(command, settings);
+    }
+
+    private static string StripSqlServerGoStatements(string sql)
+    {
+        return DatabaseUtilities.StripSqlServerGoStatements(sql);
+    }
+
+    private static void ReadRemainingMethods()
+    {
+    }
 
     private static void Main()
     {
@@ -39,14 +115,14 @@ internal static class Program
             Class1 obj = new Class1();
             ConfigureLogging(settings);
 
-            string sourceConnectionString = GetRequiredSetting(settings, "ConnectionStrings__Source");
-            string destinationConnectionString = GetRequiredSetting(settings, "ConnectionStrings__Destination");
-            DbProvider sourceProvider = GetProviderSetting(settings, "DatabaseProviders__Source");
-            DbProvider destProvider = GetProviderSetting(settings, "DatabaseProviders__Destination");
+            string sourceConnectionString = ConfigurationService.GetRequired(settings, "ConnectionStrings__Source");
+            string destinationConnectionString = ConfigurationService.GetRequired(settings, "ConnectionStrings__Destination");
+            DbProvider sourceProvider = ConfigurationService.GetProvider(settings, "DatabaseProviders__Source");
+            DbProvider destProvider = ConfigurationService.GetProvider(settings, "DatabaseProviders__Destination");
 
-            int batchSize = GetBatchSize(settings);
-            int totalPairs = int.Parse(GetRequiredSetting(settings, "totalPairs"));
-            bool isProcedure = GetBooleanSetting(settings, "IsProcedure");
+            int batchSize = ConfigurationService.GetBatchSize(settings);
+            int totalPairs = int.Parse(ConfigurationService.GetRequired(settings, "totalPairs"));
+            bool isProcedure = ConfigurationService.GetBoolean(settings, "IsProcedure");
 
             Console.WriteLine($"-- Pipeline Direction: {sourceProvider} -> {destProvider}");
             Logger.Info($"Pipeline Direction: {sourceProvider} -> {destProvider}");
@@ -57,7 +133,6 @@ internal static class Program
 
             if (!isProcedure)
             {
-                //IsProcedure = false
                 ValidatePairs(sourceItems, destItems, totalPairs);
 
                 for (int i = 0; i < totalPairs; i++)
@@ -65,14 +140,8 @@ internal static class Program
                     Console.WriteLine($"-- Starting Query Operation on Pair {i + 1}");
                     Logger.Info($"Starting Query Operation on Pair {i + 1}");
 
-                    CopyBatches(
-                        sourceProvider,
-                        sourceConnectionString,
-                        destProvider,
-                        destinationConnectionString,
-                        batchSize,
-                        sourceItems[i],
-                        destItems[i]);
+                    CopyBatches(sourceProvider, sourceConnectionString, destProvider, destinationConnectionString,
+                        batchSize, sourceItems[i], destItems[i]);
 
                     Console.WriteLine($"-- Successfully copied data for Pair {i + 1}");
                     Logger.Info($"Successfully copied data for Pair {i + 1}");
@@ -80,7 +149,6 @@ internal static class Program
             }
             else
             {
-                //IsProcedure = true
                 Console.WriteLine("-- Entered the Procedure Block..!");
                 Logger.Info("Entered the Procedure Block.");
 
@@ -90,7 +158,7 @@ internal static class Program
                 var configWatch = Stopwatch.StartNew();
                 string jsonResult = ExecuteSourceScriptAsJsonConfigTables(sourceProvider, sourceConnectionString, configurationSourceQuery);
                 Logger.Info($"Read the data for Configuration ETL : {jsonResult}");
-                Console.WriteLine($"Read the data for Configuration ETL");
+                Console.WriteLine("Read the data for Configuration ETL");
 
                 object[] insertedResult = ExecuteDestinationJsonInsertsConfigTables(destProvider, destinationConnectionString, jsonResult);
                 Logger.Info($"Total Inserted Rows : {insertedResult[0]}");
@@ -100,47 +168,39 @@ internal static class Program
                 long timeTakenConfigMs = configWatch.ElapsedMilliseconds;
 
                 WriteAudit(
-                        connectionString: auditConnectionString,
-                        executionMode: "ProcedureJson",
-                        sourceProvider: sourceProvider.ToString(),
-                        destinationProvider: destProvider.ToString(),
-                        status: "Succeeded",
-                        message: $"Inserted Configurations successfully.",
-                        pairIndex: 0,
-                        pairTotal: sourceItems.Length,
-                        batchSize: batchSize,
-                        durationMs: timeTakenConfigMs,
-                        sourceCommandPreview: configurationSourceQuery,
-                        payloadSizeBytes: System.Text.Encoding.UTF8.GetByteCount(jsonResult ?? string.Empty));
+                    connectionString: auditConnectionString,
+                    executionMode: "ProcedureJson",
+                    sourceProvider: sourceProvider.ToString(),
+                    destinationProvider: destProvider.ToString(),
+                    status: "Succeeded",
+                    message: "Inserted Configurations successfully.",
+                    pairIndex: 0,
+                    pairTotal: sourceItems.Length,
+                    batchSize: batchSize,
+                    durationMs: timeTakenConfigMs,
+                    sourceCommandPreview: configurationSourceQuery,
+                    payloadSizeBytes: Encoding.UTF8.GetByteCount(jsonResult ?? string.Empty));
 
-                if ((sourceItems.Length != totalPairs) || (destItems.Length != totalPairs))
-                    throw new InvalidOperationException($"The Source and Total ETLs count mistached, expected {totalPairs} pairs.");
+                if (sourceItems.Length != totalPairs || destItems.Length != totalPairs)
+                    throw new InvalidOperationException($"The Source and Total ETLs count mismatched, expected {totalPairs} pairs.");
 
-                sendMailAsync(emailRecievers, "Configuration Completed Status", $"All the Configuration Table ETL's are successfully executed {insertedResult[1]}").GetAwaiter().GetResult();
+                SendEmail("Configuration Completed Status", $"All the Configuration Table ETL's are successfully executed {insertedResult[1]}");
 
                 for (int i = 0; i < sourceItems.Length; i++)
                 {
                     Console.WriteLine($"-- Starting Procedure Operation on Pair {i + 1}");
                     Logger.Info($"Starting Procedure Operation on Pair {i + 1}");
-                    var ETLWatch = Stopwatch.StartNew();
+                    var etlWatch = Stopwatch.StartNew();
 
                     string sourceScript = sourceItems[i];
                     string destScript = destItems[i];
-
-                    string result = ExecuteSourceScriptAsJson(
-                        sourceProvider,
-                        sourceConnectionString,
-                        sourceScript);
+                    string result = ExecuteSourceScriptAsJson(sourceProvider, sourceConnectionString, sourceScript);
                     Logger.Info($"Json Result : {result}");
 
-                    ExecuteDestinationJsonScript(
-                        destProvider,
-                        destinationConnectionString,
-                        destScript,
-                        result);
+                    ExecuteDestinationJsonScript(destProvider, destinationConnectionString, destScript, result);
 
-                    ETLWatch.Stop();
-                    long timeTakenETLMs = ETLWatch.ElapsedMilliseconds;
+                    etlWatch.Stop();
+                    long timeTakenETLMs = etlWatch.ElapsedMilliseconds;
 
                     Console.WriteLine($"-- Inserted Pair {i + 1} successfully.");
                     Logger.Info($"Inserted Pair {i + 1} successfully.");
@@ -157,9 +217,10 @@ internal static class Program
                         durationMs: timeTakenETLMs,
                         sourceCommandPreview: sourceScript,
                         destinationCommandPreview: destScript,
-                        payloadSizeBytes: System.Text.Encoding.UTF8.GetByteCount(result ?? string.Empty));
+                        payloadSizeBytes: Encoding.UTF8.GetByteCount(result ?? string.Empty));
                 }
-                sendMailAsync(emailRecievers, "Batch Completion Mail", "All the ETLs have been Executed Successfully.").GetAwaiter().GetResult();
+
+                SendEmail("Batch Completion Mail", "All the ETLs have been Executed Successfully.");
             }
 
             Console.WriteLine("[Completed]: All operations finished successfully.");
@@ -178,37 +239,14 @@ internal static class Program
                 errorSource: ex.Source,
                 stackTrace: ex.StackTrace,
                 errorDetails: ex.ToString());
-            sendMailAsync(emailRecievers, "Error Email", $"{ex.Message}").GetAwaiter().GetResult();
+            SendEmail("Error Email", ex.Message);
             Environment.ExitCode = 1;
         }
     }
 
-    private static DbConnection CreateConnection(DbProvider provider, string connectionString)
-    {
-        return provider switch
-        {
-            DbProvider.SqlServer => new SqlConnection(connectionString),
-            DbProvider.Postgres => new NpgsqlConnection(connectionString),
-            _ => throw new NotSupportedException($"Unsupported database provider: {provider}")
-        };
-    }
+/* Existing ETL implementation follows below. */
 
-    private static void ValidatePairs(string[] sourceItems, string[] destItems, int totalPairs)
-    {
-        if (sourceItems.Length != destItems.Length)
-            throw new InvalidOperationException("The Source and Destination counts mismatched!");
 
-        if (sourceItems.Length != totalPairs)
-            throw new InvalidOperationException($"The Source SQL file has {sourceItems.Length} items, expected {totalPairs}.");
-
-        if (destItems.Length != totalPairs)
-            throw new InvalidOperationException($"The Destination SQL file has {destItems.Length} items, expected {totalPairs}.");
-
-        Console.WriteLine($"Total Pairs Validated: {totalPairs}");
-        Logger.Info($"Total Pairs Validated: {totalPairs}");
-    }
-
-    // Returns only array of arrays.
     public static string ExecuteSourceScriptAsJson(DbProvider provider, string connectionString, string sqlScript)
     {
         if (string.IsNullOrWhiteSpace(connectionString))
@@ -903,7 +941,8 @@ internal static class Program
         string sourceQuery,
         string destinationQuery)
     {
-        CopyCheckpoint checkpoint = LoadCheckpoint();
+        CopyCheckpoint checkpoint = CopyCheckpointService.Load();
+
         int offset = checkpoint.NextOffset;
         int totalCopied = 0;
 
@@ -920,21 +959,21 @@ internal static class Program
             DataTable batch = ReadSourceBatch(sourceProvider, sourceConnection, sourceQuery, offset, batchSize);
             if (batch.Rows.Count == 0)
             {
-                DeleteCheckpoint();
+                CopyCheckpointService.Delete();
                 break;
             }
 
             int copiedInBatch = InsertDestinationBatch(destProvider, destinationConnection, destinationQuery, batch);
             offset += batch.Rows.Count;
             totalCopied += copiedInBatch;
-            SaveCheckpoint(new CopyCheckpoint(offset));
+            CopyCheckpointService.Save(new CopyCheckpoint(offset));
 
             Console.WriteLine($"[Progress]: Read {batch.Rows.Count} rows; inserted {copiedInBatch}; total inserted {totalCopied}.");
             Logger.Info($"Processed batch at offset {offset}. Read {batch.Rows.Count}, inserted {copiedInBatch}.");
 
             if (batch.Rows.Count < batchSize)
             {
-                DeleteCheckpoint();
+                CopyCheckpointService.Delete();
                 break;
             }
         }
@@ -1090,15 +1129,6 @@ internal static class Program
         };
     }
 
-    private static string StripSqlServerGoStatements(string sql)
-    {
-        return Regex.Replace(
-            sql,
-            @"^\s*GO\s*$",
-            string.Empty,
-            RegexOptions.IgnoreCase | RegexOptions.Multiline).Trim();
-    }
-
     public static string[] SplitAndTrim(string input)
     {
         if (string.IsNullOrWhiteSpace(input))
@@ -1112,340 +1142,5 @@ internal static class Program
                     .ToArray();
     }
 
-    private static CopyCheckpoint LoadCheckpoint()
-    {
-        if (!File.Exists(CheckpointPath))
-            return new CopyCheckpoint(0);
 
-        string content = File.ReadAllText(CheckpointPath);
-        CopyCheckpoint? checkpoint = JsonSerializer.Deserialize<CopyCheckpoint>(content);
-        if (checkpoint is null || checkpoint.NextOffset < 0)
-            throw new InvalidOperationException($"Checkpoint file is invalid: {CheckpointPath}");
-
-        return checkpoint;
-    }
-
-    private static void SaveCheckpoint(CopyCheckpoint checkpoint)
-    {
-        string temporaryPath = CheckpointPath + ".tmp";
-        string content = JsonSerializer.Serialize(checkpoint, new JsonSerializerOptions { WriteIndented = true });
-        File.WriteAllText(temporaryPath, content);
-        File.Move(temporaryPath, CheckpointPath, overwrite: true);
-    }
-
-    private static void DeleteCheckpoint()
-    {
-        if (File.Exists(CheckpointPath))
-            File.Delete(CheckpointPath);
-    }
-
-    private static IConfiguration LoadSettings()
-    {
-        Dictionary<string, string?> settings = LoadDotEnvValues();
-
-        foreach (System.Collections.DictionaryEntry variable in Environment.GetEnvironmentVariables())
-        {
-            settings[variable.Key.ToString()!] = variable.Value?.ToString();
-        }
-
-        return new ConfigurationBuilder()
-            .AddInMemoryCollection(settings)
-            .Build();
-    }
-
-    private static Dictionary<string, string?> LoadDotEnvValues()
-    {
-        string? dotEnvPath = FindDotEnvPath();
-        var values = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
-
-        if (dotEnvPath is null)
-            return values;
-
-
-        foreach (string rawLine in File.ReadAllLines(dotEnvPath))
-        {
-            string line = rawLine.Trim();
-            if (line.Length == 0 || line.StartsWith('#'))
-                continue;
-
-            if (line.StartsWith("export ", StringComparison.OrdinalIgnoreCase))
-                line = line[7..].TrimStart();
-
-            int separatorIndex = line.IndexOf('=');
-            if (separatorIndex <= 0)
-                continue;
-
-            string key = line[..separatorIndex].Trim();
-            string value = line[(separatorIndex + 1)..].Trim();
-
-            if (value.Length >= 2 &&
-                ((value[0] == '"' && value[^1] == '"') ||
-                 (value[0] == '\'' && value[^1] == '\'')))
-            {
-                value = value[1..^1];
-            }
-
-            if (key.Length > 0)
-            {
-                values[key] = value;
-            }
-        }
-
-        return values;
-    }
-
-    private static string? FindDotEnvPath()
-    {
-        var candidates = new List<string>
-        {
-            Path.Combine(AppContext.BaseDirectory, ".env"),
-            Path.Combine(Directory.GetCurrentDirectory(), ".env")
-        };
-
-        DirectoryInfo? directory = new(AppContext.BaseDirectory);
-        while (directory is not null)
-        {
-            candidates.Add(Path.Combine(directory.FullName, ".env"));
-            directory = directory.Parent;
-        }
-
-        return candidates
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .FirstOrDefault(File.Exists);
-    }
-
-    private static void ConfigureLogging(IConfiguration settings)
-    {
-        string configuredDirectory = settings["LogDirectory"] ?? string.Empty;
-        string logDirectory = string.IsNullOrWhiteSpace(configuredDirectory)
-            ? Path.Combine(AppContext.BaseDirectory, "logs")
-            : configuredDirectory;
-
-        Directory.CreateDirectory(logDirectory);
-        GlobalContext.Properties["LogDirectory"] = logDirectory;
-        GlobalContext.Properties["LogFilePath"] = Path.Combine(logDirectory, "Logfile.txt");
-
-        string logConfigPath = Path.Combine(AppContext.BaseDirectory, "log4net.config");
-        if (!File.Exists(logConfigPath))
-            throw new FileNotFoundException($"Logging configuration file was not found: {logConfigPath}");
-
-        XmlConfigurator.Configure(new FileInfo(logConfigPath));
-    }
-
-    private static string ReadQuery(string fileName)
-    {
-        string path = Path.Combine(InputDirectory, fileName);
-        if (!File.Exists(path))
-            throw new FileNotFoundException($"Query file was not found: {path}");
-
-        return File.ReadAllText(path).Trim();
-    }
-
-    private static void ApplyDatabaseCommandTimeout(DbCommand command)
-    {
-        command.CommandTimeout = GetDatabaseCommandTimeoutSeconds(settings);
-    }
-
-    private static int GetDatabaseCommandTimeoutSeconds(IConfiguration settings)
-    {
-        int timeout = int.TryParse(settings["DatabaseCommandTimeoutSeconds"], out int parsedTimeout) && parsedTimeout > 0
-            ? parsedTimeout
-            : 300;
-
-        return timeout;
-    }
-
-    private static int GetBatchSize(IConfiguration settings)
-    {
-        if (!int.TryParse(settings["BatchSize"], out int batchSize) || batchSize <= 0)
-            throw new InvalidOperationException("Setting 'BatchSize' must be a positive integer.");
-
-        return batchSize;
-    }
-
-    private static string GetRequiredSetting(IConfiguration settings, string key)
-    {
-        string? value = settings[key];
-        if (string.IsNullOrWhiteSpace(value))
-            throw new InvalidOperationException($"Setting '{key}' is missing in the .env file.");
-
-        return value;
-    }
-
-    private static bool GetBooleanSetting(IConfiguration settings, string key)
-    {
-        string value = GetRequiredSetting(settings, key);
-        if (!bool.TryParse(value, out bool result))
-            throw new InvalidOperationException($"Setting '{key}' must be 'true' or 'false' in the .env file.");
-
-        return result;
-    }
-
-    private static DbProvider GetProviderSetting(IConfiguration settings, string key)
-    {
-        string value = GetRequiredSetting(settings, key);
-        if (!Enum.TryParse(value, ignoreCase: true, out DbProvider provider))
-            throw new InvalidOperationException($"Setting '{key}' must be 'SqlServer' or 'Postgres' in the .env file.");
-
-        return provider;
-    }
-
-    private sealed record CopyCheckpoint(int NextOffset);
-
-    private static void WriteAudit(
-    string connectionString,
-    string? executionMode,
-    string? sourceProvider,
-    string? destinationProvider,
-    string status,
-    string message,
-    int? pairIndex = null,
-    int? pairTotal = null,
-    int? batchSize = null,
-    string? sourceCommandPreview = null,
-    string? destinationCommandPreview = null,
-    long? rowsAffected = null,
-    long? payloadSizeBytes = null,
-    long? durationMs = null)
-    {
-        const string sql = @"
-    INSERT INTO dbo.EtlAuditLog
-    (
-        AuditDate,
-        ExecutionMode,
-        PairIndex,
-        PairTotal,
-        SourceProvider,
-        DestinationProvider,
-        BatchSize,
-        Status,
-        Message,
-        SourceCommandPreview,
-        DestinationCommandPreview,
-        RowsAffected,
-        PayloadSizeBytes,
-        DurationMs,
-        CreatedAtUtc
-    )
-    VALUES
-    (
-        @AuditDate,
-        @ExecutionMode,
-        @PairIndex,
-        @PairTotal,
-        @SourceProvider,
-        @DestinationProvider,
-        @BatchSize,
-        @Status,
-        @Message,
-        @SourceCommandPreview,
-        @DestinationCommandPreview,
-        @RowsAffected,
-        @PayloadSizeBytes,
-        @DurationMs,
-        @CreatedAtUtc
-    );";
-
-        using var connection = new SqlConnection(connectionString);
-        connection.Open();
-
-        using var command = new SqlCommand(sql, connection);
-        command.CommandTimeout = GetDatabaseCommandTimeoutSeconds(settings);
-        command.Parameters.Add("@AuditDate", SqlDbType.DateTime).Value = DateTime.Now;
-        command.Parameters.Add("@ExecutionMode", SqlDbType.VarChar, 20).Value = (object?)executionMode ?? "Unknown";
-        command.Parameters.Add("@PairIndex", SqlDbType.Int).Value = (object?)pairIndex ?? DBNull.Value;
-        command.Parameters.Add("@PairTotal", SqlDbType.Int).Value = (object?)pairTotal ?? DBNull.Value;
-        command.Parameters.Add("@SourceProvider", SqlDbType.VarChar, 50).Value = (object?)sourceProvider ?? "Unknown";
-        command.Parameters.Add("@DestinationProvider", SqlDbType.VarChar, 50).Value = (object?)destinationProvider ?? "Unknown";
-        command.Parameters.Add("@BatchSize", SqlDbType.Int).Value = (object?)batchSize ?? DBNull.Value;
-        command.Parameters.Add("@Status", SqlDbType.VarChar, 20).Value = status;
-        command.Parameters.Add("@Message", SqlDbType.NVarChar, 500).Value = message;
-        command.Parameters.Add("@SourceCommandPreview", SqlDbType.NVarChar, -1).Value = (object?)sourceCommandPreview ?? DBNull.Value;
-        command.Parameters.Add("@DestinationCommandPreview", SqlDbType.NVarChar, -1).Value = (object?)destinationCommandPreview ?? DBNull.Value;
-        command.Parameters.Add("@RowsAffected", SqlDbType.BigInt).Value = (object?)rowsAffected ?? DBNull.Value;
-        command.Parameters.Add("@PayloadSizeBytes", SqlDbType.BigInt).Value = (object?)payloadSizeBytes ?? DBNull.Value;
-        command.Parameters.Add("@DurationMs", SqlDbType.BigInt).Value = (object?)durationMs ?? DBNull.Value;
-        command.Parameters.Add("@CreatedAtUtc", SqlDbType.DateTime2).Value = DateTime.UtcNow;
-
-        int inserted = command.ExecuteNonQuery();
-        Console.WriteLine($"{inserted} audit row(s) inserted.");
-    }
-
-    private static void WriteError(
-    string connectionString,
-    string errorMessage,
-    string? rootCauseMessage = null,
-    string? exceptionType = null,
-    string? rootExceptionType = null,
-    string? errorSource = null,
-    string? stackTrace = null,
-    string? errorDetails = null,
-    string? extraData = null)
-    {
-        const string sql = @"
-            INSERT INTO dbo.EtlErrorLog
-            (
-                ErrorDate,
-                ErrorMessage,
-                RootCauseMessage,
-                ExceptionType,
-                RootExceptionType,
-                ErrorSource,
-                StackTrace,
-                ErrorDetails,
-                ExtraData,
-                CreatedAtUtc
-            )
-            VALUES
-            (
-                @ErrorDate,
-                @ErrorMessage,
-                @RootCauseMessage,
-                @ExceptionType,
-                @RootExceptionType,
-                @ErrorSource,
-                @StackTrace,
-                @ErrorDetails,
-                @ExtraData,
-                @CreatedAtUtc
-            );";
-
-        using var connection = new SqlConnection(connectionString);
-        connection.Open();
-
-        using var command = new SqlCommand(sql, connection);
-        command.CommandTimeout = GetDatabaseCommandTimeoutSeconds(settings);
-        command.Parameters.Add("@ErrorDate", SqlDbType.DateTime).Value = DateTime.Now;
-        command.Parameters.Add("@ErrorMessage", SqlDbType.NVarChar, 2000).Value = errorMessage;
-        command.Parameters.Add("@RootCauseMessage", SqlDbType.NVarChar, 2000).Value = (object?)rootCauseMessage ?? DBNull.Value;
-        command.Parameters.Add("@ExceptionType", SqlDbType.NVarChar, 255).Value = (object?)exceptionType ?? DBNull.Value;
-        command.Parameters.Add("@RootExceptionType", SqlDbType.NVarChar, 255).Value = (object?)rootExceptionType ?? DBNull.Value;
-        command.Parameters.Add("@ErrorSource", SqlDbType.NVarChar, 255).Value = (object?)errorSource ?? DBNull.Value;
-        command.Parameters.Add("@StackTrace", SqlDbType.NVarChar, -1).Value = (object?)stackTrace ?? DBNull.Value;
-        command.Parameters.Add("@ErrorDetails", SqlDbType.NVarChar, -1).Value = (object?)errorDetails ?? DBNull.Value;
-        command.Parameters.Add("@ExtraData", SqlDbType.NVarChar, -1).Value = (object?)extraData ?? DBNull.Value;
-        command.Parameters.Add("@CreatedAtUtc", SqlDbType.DateTime2).Value = DateTime.UtcNow;
-
-        int inserted = command.ExecuteNonQuery();
-        Console.WriteLine($"{inserted} error row(s) inserted.");
-    }
-
-    private static async Task sendMailAsync(string[] emailRecievers, string subject, string body)
-    {
-        var emailClient = new EmailServiceClient(EmailHttpClient, settings);
-        try
-        {
-            var message = new EmailMessageRequest(
-                To: emailRecievers,
-                Subject: subject,
-                Text: body);
-
-            string responseJson = await emailClient.SendMailAsync(message);
-            Console.WriteLine(responseJson);
-        }
-        catch (EmailServiceException ex)
-        {
-            Console.Error.WriteLine($"[{ex.Code}] {ex.Message}");
-        }
-    }
 }
