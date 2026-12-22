@@ -12,6 +12,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using ClassLibrary1;
 using System.Diagnostics;
+using System.Reflection;
 
 namespace SqlAgentManager;
 
@@ -25,8 +26,81 @@ internal static class Program
     private static readonly AuditLogService AuditLogs = new(settings);
     private static readonly EmailNotificationService EmailNotifications = new(EmailHttpClient, settings);
     private static readonly string InputDirectory = Path.Combine(AppContext.BaseDirectory, "Input");
+    private static readonly Stopwatch RunWatch = Stopwatch.StartNew();
+    private static int SuccessfulPairs;
+    private static int FailedPairs;
+    private static int TotalPairs;
     public static string[] emailRecievers = ["hsirikonda@voxai.com"];
     private static readonly string[] EmailRecipients = ["hsirikonda@voxai.com"];
+
+    private static void PrintStartupBanner()
+    {
+        RunWatch.Restart();
+        SuccessfulPairs = 0;
+        FailedPairs = 0;
+
+        string version = Assembly.GetExecutingAssembly()
+            .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "1.0.0";
+
+        Console.WriteLine("============================================================");
+        Console.WriteLine("                 Console SQL Server Job");
+        Console.WriteLine($"                         Version {version}");
+        Console.WriteLine($"                 Started: {DateTime.Now:yyyy-MM-dd HH:mm:ss}");
+        Console.WriteLine("============================================================");
+    }
+
+    private static void WritePairProgress(int completedPairs, int total, string label)
+    {
+        if (total <= 0)
+            return;
+
+        completedPairs = Math.Clamp(completedPairs, 0, total);
+        int barWidth = 30;
+        int filled = (int)Math.Round((double)completedPairs / total * barWidth);
+        string bar = new string('#', filled) + new string('-', barWidth - filled);
+
+        string timing = $"Elapsed: {FormatDuration(RunWatch.Elapsed)}";
+        if (completedPairs > 0)
+        {
+            double remainingFraction = (double)(total - completedPairs) / completedPairs;
+            TimeSpan estimatedRemaining = TimeSpan.FromMilliseconds(RunWatch.ElapsedMilliseconds * remainingFraction);
+            timing += $" | ETA: {FormatDuration(estimatedRemaining)} | Finish: {DateTime.Now.Add(estimatedRemaining):HH:mm:ss}";
+        }
+
+        Console.WriteLine($"[{label}] [{bar}] {completedPairs}/{total} | {timing}");
+    }
+
+    private static void WriteBatchProgress(int completedRows, int batchSize)
+    {
+        int barWidth = 20;
+        int effectiveSize = Math.Max(1, batchSize);
+        int filled = (int)Math.Round((double)Math.Clamp(completedRows, 0, effectiveSize) / effectiveSize * barWidth);
+        string bar = new string('#', filled) + new string('-', barWidth - filled);
+
+        Console.WriteLine($"[Batch Progress] [{bar}] {Math.Min(completedRows, effectiveSize)}/{effectiveSize} rows | Elapsed: {FormatDuration(RunWatch.Elapsed)}");
+    }
+
+    private static string FormatDuration(TimeSpan duration)
+    {
+        if (duration.TotalHours >= 1)
+            return duration.ToString(@"hh\:mm\:ss");
+
+        return duration.ToString(@"mm\:ss");
+    }
+
+    private static void PrintFinalSummary()
+    {
+        int skippedPairs = Math.Max(0, TotalPairs - SuccessfulPairs - FailedPairs);
+
+        Console.WriteLine();
+        Console.WriteLine("===================== Final Summary =====================");
+        Console.WriteLine($"Successful pairs: {SuccessfulPairs}");
+        Console.WriteLine($"Failed pairs:     {FailedPairs}");
+        Console.WriteLine($"Skipped pairs:    {skippedPairs}");
+        Console.WriteLine($"Total elapsed:    {FormatDuration(RunWatch.Elapsed)}");
+        Console.WriteLine($"Finished at:      {DateTime.Now:yyyy-MM-dd HH:mm:ss}");
+        Console.WriteLine("=========================================================");
+    }
 
     private static void SendEmail(string subject, string body)
     {
@@ -67,6 +141,7 @@ internal static class Program
     {
         AuditLogs.WriteError(connectionString, errorMessage, rootCauseMessage, exceptionType, rootExceptionType,
             errorSource, stackTrace, errorDetails, extraData);
+
     }
 
     private static void ConfigureLogging(IConfiguration currentSettings)
@@ -112,6 +187,7 @@ internal static class Program
     {
         try
         {
+            PrintStartupBanner();
             Class1 obj = new Class1();
             ConfigureLogging(settings);
 
@@ -122,7 +198,10 @@ internal static class Program
 
             int batchSize = ConfigurationService.GetBatchSize(settings);
             int totalPairs = int.Parse(ConfigurationService.GetRequired(settings, "totalPairs"));
+            TotalPairs = totalPairs;
             bool isProcedure = ConfigurationService.GetBoolean(settings, "IsProcedure");
+
+            WritePairProgress(0, TotalPairs, "Pair Progress");
 
             Console.WriteLine($"-- Pipeline Direction: {sourceProvider} -> {destProvider}");
             Logger.Info($"Pipeline Direction: {sourceProvider} -> {destProvider}");
@@ -145,6 +224,8 @@ internal static class Program
 
                     Console.WriteLine($"-- Successfully copied data for Pair {i + 1}");
                     Logger.Info($"Successfully copied data for Pair {i + 1}");
+                    SuccessfulPairs++;
+                    WritePairProgress(SuccessfulPairs, TotalPairs, "Pair Progress");
                 }
             }
             else
@@ -184,7 +265,7 @@ internal static class Program
                 if (sourceItems.Length != totalPairs || destItems.Length != totalPairs)
                     throw new InvalidOperationException($"The Source and Total ETLs count mismatched, expected {totalPairs} pairs.");
 
-                SendEmail("Configuration Completed Status", $"All the Configuration Table ETL's are successfully executed {insertedResult[1]}");
+                SendEmail("Configuration Completed Status", $"All the Configuration Table ETL's are successfully executed  {insertedResult[0]}");
 
                 for (int i = 0; i < sourceItems.Length; i++)
                 {
@@ -204,6 +285,8 @@ internal static class Program
 
                     Console.WriteLine($"-- Inserted Pair {i + 1} successfully.");
                     Logger.Info($"Inserted Pair {i + 1} successfully.");
+                    SuccessfulPairs++;
+                    WritePairProgress(SuccessfulPairs, TotalPairs, "Pair Progress");
                     WriteAudit(
                         connectionString: auditConnectionString,
                         executionMode: "ProcedureJson",
@@ -225,10 +308,13 @@ internal static class Program
 
             Console.WriteLine("[Completed]: All operations finished successfully.");
             Logger.Info("All operations finished successfully.");
+            PrintFinalSummary();
         }
         catch (Exception ex)
         {
+            FailedPairs++;
             Console.WriteLine($"[Error]: {ex.Message}");
+            PrintFinalSummary();
             Logger.Error("Operation failed.", ex);
             WriteError(
                 connectionString: errorLogConnectionString,
@@ -945,6 +1031,7 @@ internal static class Program
 
         int offset = checkpoint.NextOffset;
         int totalCopied = 0;
+        int batchNumber = 0;
 
         if (offset > 0)
             Logger.Info($"Resuming copy from source offset {offset}.");
@@ -963,13 +1050,15 @@ internal static class Program
                 break;
             }
 
+            batchNumber++;
             int copiedInBatch = InsertDestinationBatch(destProvider, destinationConnection, destinationQuery, batch);
             offset += batch.Rows.Count;
             totalCopied += copiedInBatch;
             CopyCheckpointService.Save(new CopyCheckpoint(offset));
 
-            Console.WriteLine($"[Progress]: Read {batch.Rows.Count} rows; inserted {copiedInBatch}; total inserted {totalCopied}.");
-            Logger.Info($"Processed batch at offset {offset}. Read {batch.Rows.Count}, inserted {copiedInBatch}.");
+            Console.WriteLine($"[Progress]: Batch {batchNumber} read {batch.Rows.Count} rows; inserted {copiedInBatch}; total inserted {totalCopied}.");
+            WriteBatchProgress(copiedInBatch, batchSize);
+            Logger.Info($"Processed batch {batchNumber} at offset {offset}. Read {batch.Rows.Count}, inserted {copiedInBatch}.");
 
             if (batch.Rows.Count < batchSize)
             {
