@@ -33,6 +33,10 @@ internal static class Program
     private static int TotalPairs;
     public static string[] emailRecievers = ["hsirikonda@voxai.com"];
     private static readonly string[] EmailRecipients = ["hsirikonda@voxai.com"];
+    private static readonly Regex ExecProcedureRegex = new(
+            @"(?im)^\s*(?:EXEC|EXECUTE)\s+(?:@?\w+\s*=\s*)?" +
+            @"(?<proc>(?:\[[^\]]+\]|\w+)(?:\s*\.\s*(?:\[[^\]]+\]|\w+)){0,2})",
+            RegexOptions.Compiled);
 
     private static void PrintStartupBanner()
     {
@@ -296,6 +300,8 @@ internal static class Program
 
                 SendEmail("Configuration Completed Status", $"All the Configuration Table ETL's are successfully executed. {CompletedEtlsString}");
 
+                List<string> completedPairs = [];
+
                 for (int i = 0; i < sourceItems.Length; i++)
                 {
                     Console.WriteLine($"-- Starting Procedure Operation on Pair {i + 1}");
@@ -306,11 +312,15 @@ internal static class Program
                     string destScript = destItems[i];
                     string result = ExecuteSourceScriptAsJson(sourceProvider, sourceConnectionString, sourceScript);
                     Logger.Info($"Json Result : {result}");
-
-                    ExecuteDestinationJsonScript(destProvider, destinationConnectionString, destScript, result);
-
+                    
+                    bool isCompleted = ExecuteDestinationJsonScript(destProvider, destinationConnectionString, destScript, result);
+                    
                     etlWatch.Stop();
                     long timeTakenETLMs = etlWatch.ElapsedMilliseconds;
+                    
+                    if (isCompleted) {
+                        completedPairs.Add(ExtractProcedureName(destScript));
+                    }
 
                     Console.WriteLine($"-- Inserted Pair {i + 1} successfully.");
                     Logger.Info($"Inserted Pair {i + 1} successfully.");
@@ -331,8 +341,8 @@ internal static class Program
                         destinationCommandPreview: destScript,
                         payloadSizeBytes: Encoding.UTF8.GetByteCount(result ?? string.Empty));
                 }
-
-                SendEmail("Batch Completion Mail", "All the ETLs have been Executed Successfully.");
+                string completedPairsString = string.Join(", ", completedPairs);
+                SendEmail("Batch Completion Mail", $"All the ETLs have been Executed Successfully.{completedPairsString}");
             }
 
             Console.WriteLine("[Completed]: All operations finished successfully.");
@@ -948,7 +958,7 @@ internal static class Program
         return element.GetRawText();
     }
 
-    public static int ExecuteDestinationJsonScript(
+    public static bool ExecuteDestinationJsonScript(
         DbProvider provider,
         string connectionString,
         string destQuery,
@@ -961,7 +971,7 @@ internal static class Program
             throw new ArgumentException("Destination query cannot be empty.", nameof(destQuery));
 
         if (string.IsNullOrWhiteSpace(jsonData))
-            return 0;
+            return false;
 
         using JsonDocument doc = JsonDocument.Parse(jsonData);
         if (doc.RootElement.ValueKind != JsonValueKind.Array)
@@ -969,7 +979,7 @@ internal static class Program
 
         int rowCount = doc.RootElement.GetArrayLength();
         if (rowCount == 0)
-            return 0;
+            return false;
 
         string cleanedQuery = provider == DbProvider.SqlServer
             ? StripSqlServerGoStatements(destQuery)
@@ -992,7 +1002,7 @@ internal static class Program
             command.ExecuteNonQuery();
 
             transaction.Commit();
-            return rowCount;
+            return true;
         }
         catch
         {
@@ -1260,5 +1270,21 @@ internal static class Program
                     .ToArray();
     }
 
+    public static string? ExtractProcedureName(string sqlText, bool keepBrackets = true)
+    {
+        if (string.IsNullOrWhiteSpace(sqlText))
+            return null;
 
+        Match match = ExecProcedureRegex.Match(sqlText);
+        if (!match.Success)
+            return null;
+
+        string raw = match.Groups["proc"].Value;
+        string cleaned = Regex.Replace(raw, @"\s+", "");
+
+        if (!keepBrackets)
+            cleaned = cleaned.Replace("[", "").Replace("]", "");
+
+        return string.IsNullOrWhiteSpace(cleaned) ? null : cleaned;
+    }
 }
