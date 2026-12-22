@@ -295,9 +295,8 @@ internal static class Program
 
                 List<string> completedEtls = insertedResult.CompletedEtls;
                 string CompletedEtlsString = string.Join(", ", completedEtls);
-
+                
                 Console.WriteLine($"These are the completed ETLs : {CompletedEtlsString}");
-
                 SendEmail("Configuration Completed Status", $"All the Configuration Table ETL's are successfully executed. {CompletedEtlsString}");
 
                 List<string> completedPairs = [];
@@ -318,8 +317,9 @@ internal static class Program
                     etlWatch.Stop();
                     long timeTakenETLMs = etlWatch.ElapsedMilliseconds;
                     
-                    if (isCompleted) {
-                        completedPairs.Add(ExtractProcedureName(destScript));
+                    if(isCompleted) {
+                        string procedure = ExtractProcedureName(destScript);
+                        completedPairs.Add(procedure);
                     }
 
                     Console.WriteLine($"-- Inserted Pair {i + 1} successfully.");
