@@ -13,12 +13,12 @@ internal sealed class EmailNotificationService
         _settings = settings;
     }
 
-    public async Task SendAsync(string[] recipients, string subject, string body)
+    public async Task SendAsync(string[] recipients, string subject, string? htmlBody, string? textBody = null)
     {
         var emailClient = new EmailServiceClient(_httpClient, _settings);
         try
         {
-            var message = new EmailMessageRequest(To: recipients, Subject: subject, Text: body);
+            var message = new EmailMessageRequest(To: recipients, Subject: subject, Html: htmlBody, Text: textBody);
             string responseJson = await emailClient.SendMailAsync(message);
             Console.WriteLine(responseJson);
         }

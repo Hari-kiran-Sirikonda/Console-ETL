@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{{Title}}</title>
+</head>
+<body style="margin:0; padding:32px 16px; background-color:#eef2f6; font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,Helvetica,sans-serif; color:#111827; -webkit-font-smoothing:antialiased;">
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="border-collapse:collapse;">
+        <tr>
+            <td align="center">
+                <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:640px; width:100%; background-color:#ffffff; border-radius:12px; overflow:hidden; border:1px solid #e5e7eb; box-shadow:0 8px 24px rgba(15,23,42,0.06);">
+                    <!-- Header -->
+                    <tr>
+                        <td style="padding:28px 32px; background:linear-gradient(135deg,#0f172a 0%,#1e293b 100%); color:#ffffff;">
+                            <div style="font-size:11px; font-weight:700; letter-spacing:0.08em; text-transform:uppercase; color:#93c5fd; margin-bottom:8px;">
+                                ETL Execution Report
+                            </div>
+                            <h1 style="margin:0; font-size:22px; line-height:1.3; font-weight:700; color:#ffffff;">
+                                {{Title}}
+                            </h1>
+                        </td>
+                    </tr>
+
+                    <!-- Body -->
+                    <tr>
+                        <td style="padding:28px 32px;">
+                            <p style="margin:0 0 24px 0; font-size:15px; line-height:1.65; color:#374151;">
+                                {{Message}}
+                            </p>
+
+                            <!-- Summary Card Table -->
+                            <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="border-collapse:separate; border-spacing:0; background-color:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; overflow:hidden;">
+                                <tr>
+                                    <td style="padding:14px 18px; font-size:14px; color:#475569; border-bottom:1px solid #e2e8f0; width:45%;">
+                                        Successful pairs
+                                    </td>
+                                    <td align="right" style="padding:14px 18px; font-size:14px; font-weight:700; color:#15803d; border-bottom:1px solid #e2e8f0; font-variant-numeric:tabular-nums;">
+                                        <span style="display:inline-block; padding:3px 10px; background-color:#dcfce7; border-radius:999px;">
+                                            {{SuccessfulPairs}}
+                                        </span>
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td style="padding:14px 18px; font-size:14px; color:#475569; border-bottom:1px solid #e2e8f0;">
+                                        Failed pairs
+                                    </td>
+                                    <td align="right" style="padding:14px 18px; font-size:14px; font-weight:700; color:#b91c1c; border-bottom:1px solid #e2e8f0; font-variant-numeric:tabular-nums;">
+                                        <span style="display:inline-block; padding:3px 10px; background-color:#fee2e2; border-radius:999px;">
+                                            {{FailedPairs}}
+                                        </span>
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td style="padding:14px 18px; font-size:14px; color:#475569; border-bottom:1px solid #e2e8f0;">
+                                        Skipped pairs
+                                    </td>
+                                    <td align="right" style="padding:14px 18px; font-size:14px; font-weight:700; color:#92400e; border-bottom:1px solid #e2e8f0; font-variant-numeric:tabular-nums;">
+                                        <span style="display:inline-block; padding:3px 10px; background-color:#fef3c7; border-radius:999px;">
+                                            {{SkippedPairs}}
+                                        </span>
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td style="padding:14px 18px; font-size:14px; color:#475569; border-bottom:1px solid #e2e8f0;">
+                                        Elapsed time
+                                    </td>
+                                    <td align="right" style="padding:14px 18px; font-size:14px; font-weight:600; color:#0f172a; border-bottom:1px solid #e2e8f0; font-family:Consolas,Monaco,'Courier New',monospace;">
+                                        {{ElapsedTime}}
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td style="padding:14px 18px; font-size:14px; color:#475569;">
+                                        Finished at
+                                    </td>
+                                    <td align="right" style="padding:14px 18px; font-size:14px; font-weight:600; color:#0f172a; font-family:Consolas,Monaco,'Courier New',monospace;">
+                                        {{FinishedAt}}
+                                    </td>
+                                </tr>
+                            </table>
+                        </td>
+                    </tr>
+
+                    <!-- Footer -->
+                    <tr>
+                        <td style="padding:16px 32px; background-color:#f8fafc; border-top:1px solid #e5e7eb; font-size:12px; color:#6b7280; text-align:center;">
+                            Automated notification · Placeholder tokens preserved for template replacement
+                        </td>
+                    </tr>
+                </table>
+            </td>
+        </tr>
+    </table>
+</body>
+</html>

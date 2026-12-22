@@ -13,6 +13,7 @@ using System.Text.RegularExpressions;
 using ClassLibrary1;
 using System.Diagnostics;
 using System.Reflection;
+using System.Net;
 
 namespace SqlAgentManager;
 
@@ -43,9 +44,9 @@ internal static class Program
             .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "1.0.0";
 
         Console.WriteLine("============================================================");
-        Console.WriteLine("                 Console SQL Server Job");
-        Console.WriteLine($"                         Version {version}");
-        Console.WriteLine($"                 Started: {DateTime.Now:yyyy-MM-dd HH:mm:ss}");
+        Console.WriteLine("Console SQL Server Job");
+        Console.WriteLine($"Version {version}");
+        Console.WriteLine($"Started: {DateTime.Now:yyyy-MM-dd HH:mm:ss}");
         Console.WriteLine("============================================================");
     }
 
@@ -104,7 +105,30 @@ internal static class Program
 
     private static void SendEmail(string subject, string body)
     {
-        EmailNotifications.SendAsync(EmailRecipients, subject, body).GetAwaiter().GetResult();
+        string htmlBody = RenderEmailTemplate(subject, body);
+        EmailNotifications.SendAsync(EmailRecipients, subject, htmlBody, body).GetAwaiter().GetResult();
+    }
+
+    private static string RenderEmailTemplate(string title, string message)
+    {
+        string templatePath = Path.Combine(AppContext.BaseDirectory, "Templates", "EmailTemplate.html");
+        if (!File.Exists(templatePath))
+            throw new FileNotFoundException("Email template was not found.", templatePath);
+
+        string template = File.ReadAllText(templatePath);
+        int skippedPairs = Math.Max(0, TotalPairs - SuccessfulPairs - FailedPairs);
+
+        string escapedTitle = WebUtility.HtmlEncode(title);
+        string escapedMessage = WebUtility.HtmlEncode(message).Replace("\r\n", "<br>").Replace("\n", "<br>");
+
+        return template
+            .Replace("{{Title}}", escapedTitle)
+            .Replace("{{Message}}", escapedMessage)
+            .Replace("{{SuccessfulPairs}}", SuccessfulPairs.ToString(CultureInfo.InvariantCulture))
+            .Replace("{{FailedPairs}}", FailedPairs.ToString(CultureInfo.InvariantCulture))
+            .Replace("{{SkippedPairs}}", skippedPairs.ToString(CultureInfo.InvariantCulture))
+            .Replace("{{ElapsedTime}}", WebUtility.HtmlEncode(FormatDuration(RunWatch.Elapsed)))
+            .Replace("{{FinishedAt}}", WebUtility.HtmlEncode(DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)));
     }
 
     private static void WriteAudit(
@@ -241,9 +265,9 @@ internal static class Program
                 Logger.Info($"Read the data for Configuration ETL : {jsonResult}");
                 Console.WriteLine("Read the data for Configuration ETL");
 
-                object[] insertedResult = ExecuteDestinationJsonInsertsConfigTables(destProvider, destinationConnectionString, jsonResult);
-                Logger.Info($"Total Inserted Rows : {insertedResult[0]}");
-                Console.WriteLine($"Total Inserted Rows : {insertedResult[0]}");
+                var insertedResult = ExecuteDestinationJsonInsertsConfigTables(destProvider, destinationConnectionString, jsonResult);
+                Logger.Info($"Total Inserted Rows : {insertedResult.InsertedRows}");
+                Console.WriteLine($"Total Inserted Rows : {insertedResult.InsertedRows}");
 
                 configWatch.Stop();
                 long timeTakenConfigMs = configWatch.ElapsedMilliseconds;
@@ -265,7 +289,12 @@ internal static class Program
                 if (sourceItems.Length != totalPairs || destItems.Length != totalPairs)
                     throw new InvalidOperationException($"The Source and Total ETLs count mismatched, expected {totalPairs} pairs.");
 
-                SendEmail("Configuration Completed Status", $"All the Configuration Table ETL's are successfully executed  {insertedResult[0]}");
+                List<string> completedEtls = insertedResult.CompletedEtls;
+                string CompletedEtlsString = string.Join(", ", completedEtls);
+
+                Console.WriteLine($"These are the completed ETLs : {CompletedEtlsString}");
+
+                SendEmail("Configuration Completed Status", $"All the Configuration Table ETL's are successfully executed. {CompletedEtlsString}");
 
                 for (int i = 0; i < sourceItems.Length; i++)
                 {
@@ -470,7 +499,7 @@ internal static class Program
         return JsonSerializer.Serialize(allResultSets);
     }
 
-    public static object [] ExecuteDestinationJsonInsertsConfigTables(
+    public static (int InsertedRows, List<string> CompletedEtls) ExecuteDestinationJsonInsertsConfigTables(
     DbProvider provider,
     string connectionString,
     string jsonPayload,
@@ -698,7 +727,7 @@ internal static class Program
 
             transaction.Commit();
             Logger.Info($"Transaction committed. Total rows copied across all tables: {totalInsertedRows}.");
-            return new object[] { totalInsertedRows, completedEtls};
+            return (totalInsertedRows, completedEtls);
         }
         catch
         {
